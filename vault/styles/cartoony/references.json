@@ -1,0 +1,29 @@
+[
+  {
+    "id": "cartoony-bbb-characters",
+    "title": "Big Buck Bunny Stylized Characters (Blender Open Movie)",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/2/2b/Big.Buck.Bunny.-.Frank.Rinky.Gimera.png",
+    "license": "CC BY 3.0",
+    "sourcePage": "https://commons.wikimedia.org/wiki/File:Big.Buck.Bunny.-.Frank.Rinky.Gimera.png",
+    "focus": "Exaggerated appeal, plump smooth forms, strong big-medium-small shape contrast",
+    "caption": "Demonstrates bold cartoon proportion exaggeration, soft smooth curves, high color readability, and expressive silhouette design."
+  },
+  {
+    "id": "cartoony-caminandes",
+    "title": "Caminandes Gran Dillama (Blender Open Movie)",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/1/14/Caminandes_gran_dillama.png",
+    "license": "CC BY 3.0",
+    "sourcePage": "https://commons.wikimedia.org/wiki/File:Caminandes_gran_dillama.png",
+    "focus": "Warm-cool color harmony, chunky stylized environment silhouettes, soft bevel lighting",
+    "caption": "Demonstrates vibrant warm/cool rim lighting, simplified sculptural shapes without gritty noise, and whimsical bent/tapered forms."
+  },
+  {
+    "id": "cartoony-sprite-fright",
+    "title": "Blender 3.0 Sprite Fright Environment",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/c/cf/Blender_3.0-splash_screen.png",
+    "license": "CC BY 4.0",
+    "sourcePage": "https://commons.wikimedia.org/wikipedia/commons/c/cf/Blender_3.0-splash_screen.png",
+    "focus": "Chunky stylized wood/stone/foliage props, exaggerated silhouettes, rich storybook saturation",
+    "caption": "Demonstrates thick sculptural props, rounded overhangs, dramatic rim-lit silhouettes, and whimsical asymmetry."
+  }
+]

@@ -1,0 +1,37 @@
+{
+  "name": "envelope-roblox-mcp",
+  "version": "0.1.0",
+  "description": "Reimagined Roblox Studio AI workflow: Gemini prompt refiner, Blender-only 2-3x Gemini-critiqued 3D pipeline, place-locked Visual Style Vaults with online references, and unified Claude/Antigravity MCP.",
+  "type": "module",
+  "bin": {
+    "envelope": "./src/cli.ts"
+  },
+  "scripts": {
+    "daemon": "node src/cli.ts daemon",
+    "mcp": "node src/cli.ts mcp",
+    "setup": "node src/cli.ts setup",
+    "build:plugin": "node src/cli.ts build-plugin",
+    "sync:refs": "node src/cli.ts sync-refs",
+    "status": "node src/cli.ts status",
+    "test": "node --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "keywords": [
+    "roblox-studio",
+    "mcp",
+    "blender-mcp",
+    "claude",
+    "antigravity",
+    "gemini",
+    "3d-modeling",
+    "atomic-notes"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.8.0"
+  }
+}

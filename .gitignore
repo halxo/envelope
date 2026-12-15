@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.envelope/
+.mcp.json
+envelope.config.json
+.env
+*.local.json
+vault/styles/*/references/cache/
+*.rbxl
+*.rbxlx
+*.rbxm
+*.fbx
+*.glb
+.DS_Store

@@ -1,0 +1,35 @@
+{
+  "id": "low-poly",
+  "name": "Low Poly Stylized",
+  "tagline": "Crisp faceted silhouettes, deliberate geometric planes, vibrant palette blocks, and ultra-clean readability at Roblox gameplay distances.",
+  "polyBudgetRange": "150–1,800 tris (props) / 1,500–4,500 tris (hero/vehicles)",
+  "studToMeter": 0.28,
+  "shading": "flat-or-weighted-hard-edges",
+  "lightingPreset": {
+    "Technology": "ShadowMap",
+    "Brightness": 2.4,
+    "ClockTime": 13.5,
+    "GlobalShadows": true,
+    "OutdoorAmbient": [145, 160, 185],
+    "Ambient": [70, 76, 92],
+    "ColorShift_Top": [255, 246, 228],
+    "Atmosphere": {
+      "Density": 0.24,
+      "Offset": 0.25,
+      "Color": [205, 224, 248],
+      "Decay": [110, 145, 195],
+      "Glare": 0.15,
+      "Haze": 1.2
+    },
+    "ColorCorrection": {
+      "Brightness": 0.03,
+      "Contrast": 0.08,
+      "Saturation": 0.14
+    },
+    "Bloom": {
+      "Intensity": 0.25,
+      "Size": 18,
+      "Threshold": 1.3
+    }
+  }
+}

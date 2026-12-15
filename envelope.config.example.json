@@ -1,0 +1,52 @@
+{
+  "bridge": {
+    "host": "127.0.0.1",
+    "port": 44812
+  },
+  "gemini": {
+    "apiKeyEnv": "GEMINI_API_KEY",
+    "apiKey": "",
+    "promptRefinerModel": "gemini-3.5-flash-lite",
+    "visualCriticModel": "gemini-2.5-flash",
+    "maxRetries": 3
+  },
+  "runner": {
+    "activeProfile": "claude-code",
+    "claudeCodeCommand": "claude",
+    "antigravityCommand": "agy",
+    "anthropicApiKeyEnv": "ANTHROPIC_API_KEY",
+    "anthropicApiKey": "",
+    "anthropicModel": "claude-sonnet-4-20250514",
+    "continueSessionsPerPlace": true
+  },
+  "blender": {
+    "mode": "socket",
+    "host": "127.0.0.1",
+    "port": 9876,
+    "mcpCommand": "uvx",
+    "mcpArgs": ["blender-mcp"],
+    "renderEngine": "CYCLES_CPU",
+    "renderResolution": 640
+  },
+  "critique": {
+    "criticalMinPasses": 2,
+    "criticalMaxPasses": 3,
+    "standardMinPasses": 0,
+    "pauseBeforeExport": false
+  },
+  "roblox": {
+    "openCloudApiKeyEnv": "ROBLOX_OPEN_CLOUD_API_KEY",
+    "openCloudApiKey": "",
+    "creatorType": "user",
+    "creatorId": "",
+    "stagingDir": ".envelope/staging",
+    "allowLuauExecution": false,
+    "allowPlaytestVerification": false
+  },
+  "vault": {
+    "rootDir": "vault",
+    "defaultStyle": "medium-realism",
+    "autoCacheReferences": true,
+    "placeStyleOverrides": {}
+  }
+}

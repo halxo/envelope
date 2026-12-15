@@ -1,0 +1,56 @@
+[
+  {
+    "id": "medium-realism-lantern",
+    "title": "Forged Iron & Glass Lantern (Poly Haven 3D PBR)",
+    "url": "https://cdn.polyhaven.com/asset_img/primary/Lantern_01.png?width=1024&format=png",
+    "license": "CC0",
+    "sourcePage": "https://polyhaven.com/a/Lantern_01",
+    "focus": "Forged iron specular/roughness contrast, glass transparency separation, clean beveled metalwork",
+    "caption": "High-res 3D PBR hero prop demonstrating grounded metallic roughness contrast, beveled iron framing, clean rivets, and warm glass focal readability."
+  },
+  {
+    "id": "medium-realism-cannon",
+    "title": "Timber & Cast Iron Cannon (Poly Haven 3D PBR)",
+    "url": "https://cdn.polyhaven.com/asset_img/primary/cannon_01.png?width=1024&format=png",
+    "license": "CC0",
+    "sourcePage": "https://polyhaven.com/a/cannon_01",
+    "focus": "Structural wood-and-iron joinery, believable proportions, wheel/bracket engineering detail",
+    "caption": "High-res 3D PBR prop showcasing authentic wood plank vs cast-iron material contrast, load-bearing joinery, iron brackets, and strong 360-degree silhouette."
+  },
+  {
+    "id": "medium-realism-cabinet",
+    "title": "Gothic Carved Wooden Cabinet (Poly Haven 3D PBR)",
+    "url": "https://cdn.polyhaven.com/asset_img/primary/GothicCabinet_01.png?width=1024&format=png",
+    "license": "CC0",
+    "sourcePage": "https://polyhaven.com/a/GothicCabinet_01",
+    "focus": "Architectural moldings, recessed panels, believable interior/exterior woodwork",
+    "caption": "High-res 3D PBR architectural woodwork showcasing recessed panel framing, beveled cornices, metal hinges, and restrained natural wood albedo."
+  },
+  {
+    "id": "medium-realism-estoc",
+    "title": "Antique Steel Estoc Sword (Poly Haven 3D PBR)",
+    "url": "https://cdn.polyhaven.com/asset_img/primary/antique_estoc.png?width=1024&format=png",
+    "license": "CC0",
+    "sourcePage": "https://polyhaven.com/a/antique_estoc",
+    "focus": "Weapon ergonomics, brushed steel blade specular, leather grip vs metallic guard separation",
+    "caption": "High-res 3D PBR weapon reference demonstrating proper blade taper, pommel/guard engineering proportions, and crisp metal-vs-leather PBR response."
+  },
+  {
+    "id": "medium-realism-barrel",
+    "title": "Weathered Oak & Iron Barrel (Poly Haven 3D PBR)",
+    "url": "https://cdn.polyhaven.com/asset_img/primary/Barrel_02.png?width=1024&format=png",
+    "license": "CC0",
+    "sourcePage": "https://polyhaven.com/a/Barrel_02",
+    "focus": "Stave plank depth, iron hoops, grounded matte wood vs satin metal roughness",
+    "caption": "High-res 3D PBR environment prop demonstrating physically beveled wooden staves, raised iron banding, and realistic value range without toy saturation."
+  },
+  {
+    "id": "medium-realism-boulder",
+    "title": "Natural Weathered Boulder (Poly Haven 3D PBR)",
+    "url": "https://cdn.polyhaven.com/asset_img/primary/boulder_01.png?width=1024&format=png",
+    "license": "CC0",
+    "sourcePage": "https://polyhaven.com/a/boulder_01",
+    "focus": "Organic rock massing, natural stratified planes, matte mineral roughness without low-poly triangulation",
+    "caption": "High-res 3D PBR terrain rock demonstrating grounded natural form, restrained grey-earth stone albedo, and realistic matte roughness."
+  }
+]

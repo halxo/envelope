@@ -1,0 +1,38 @@
+[
+  {
+    "id": "realistic-pbr-rifle",
+    "title": "Bolt Action Rifle 7.62 (Poly Haven 3D PBR)",
+    "url": "https://cdn.polyhaven.com/asset_img/primary/bolt_action_rifle_7_62.png?width=1024&format=png",
+    "license": "CC0",
+    "sourcePage": "https://polyhaven.com/a/bolt_action_rifle_7_62",
+    "focus": "Precision hard-surface engineering, micro-bevels, gunmetal vs oiled stock PBR",
+    "caption": "High-res 3D PBR weapon asset demonstrating realistic machining tolerances, separated mechanical sub-parts, and physically calibrated metal/wood specular response."
+  },
+  {
+    "id": "realistic-pbr-ammo-box",
+    "title": "Steel Military Ammo Box (Poly Haven 3D PBR)",
+    "url": "https://cdn.polyhaven.com/asset_img/primary/ammo_box.png?width=1024&format=png",
+    "license": "CC0",
+    "sourcePage": "https://polyhaven.com/a/ammo_box",
+    "focus": "Stamped sheet-metal seams, latches, painted steel edge wear, industrial PBR realism",
+    "caption": "High-res 3D PBR industrial prop demonstrating stamped sheet-metal bevels, realistic clasp hinges, and restrained military-olive painted steel roughness."
+  },
+  {
+    "id": "realistic-pbr-caged-light",
+    "title": "Industrial Caged Hanging Light (Poly Haven 3D PBR)",
+    "url": "https://cdn.polyhaven.com/asset_img/primary/caged_hanging_light.png?width=1024&format=png",
+    "license": "CC0",
+    "sourcePage": "https://polyhaven.com/a/caged_hanging_light",
+    "focus": "Manufactured wire cage, glass bulb housing, conduit fittings, physically accurate Future lighting prop",
+    "caption": "High-res 3D PBR architectural fixture showing engineered metal guards, realistic glass refraction/specular, and crisp mechanical fasteners."
+  },
+  {
+    "id": "realistic-pbr-arch",
+    "title": "Architectural PBR Render (Blender Cycles)",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/c/c5/Architectural_render_%28Blender%29.jpg",
+    "license": "CC BY-SA 4.0",
+    "sourcePage": "https://commons.wikimedia.org/wiki/File:Architectural_render_(Blender).jpg",
+    "focus": "Exact architectural proportions, crisp glass/metal/concrete material realism, real-world joinery",
+    "caption": "Demonstrates true-to-life architectural thicknesses, realistic window glazing recesses, crisp metallic framing, and natural daylight response."
+  }
+]

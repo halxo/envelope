@@ -1,0 +1,37 @@
+{
+  "id": "medium-realism",
+  "name": "Medium Realism (Semi-Realistic PBR)",
+  "tagline": "Grounded realistic proportions and believable PBR materials simplified for clean silhouette clarity and smooth 60fps Roblox performance.",
+  "polyBudgetRange": "800–4,000 tris (props) / 4,000–12,000 tris (hero/buildings)",
+  "studToMeter": 0.28,
+  "shading": "weighted-smooth-with-bevels",
+  "lightingPreset": {
+    "Technology": "Future",
+    "Brightness": 2.1,
+    "ClockTime": 15.2,
+    "GlobalShadows": true,
+    "OutdoorAmbient": [110, 122, 138],
+    "Ambient": [52, 56, 66],
+    "ColorShift_Top": [255, 236, 210],
+    "EnvironmentDiffuseScale": 0.7,
+    "EnvironmentSpecularScale": 0.8,
+    "Atmosphere": {
+      "Density": 0.3,
+      "Offset": 0.2,
+      "Color": [196, 208, 224],
+      "Decay": [118, 128, 148],
+      "Glare": 0.3,
+      "Haze": 1.8
+    },
+    "ColorCorrection": {
+      "Brightness": 0.0,
+      "Contrast": 0.12,
+      "Saturation": 0.02
+    },
+    "Bloom": {
+      "Intensity": 0.28,
+      "Size": 20,
+      "Threshold": 1.25
+    }
+  }
+}

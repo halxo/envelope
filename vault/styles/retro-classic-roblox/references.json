@@ -1,0 +1,29 @@
+[
+  {
+    "id": "retro-classic-brick-studs",
+    "title": "Studded Modular Brick Geometry (LDraw / LeoCAD 3D)",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/a/ad/LDraw_part_3003_in_LeoCAD.png",
+    "license": "CC BY 4.0",
+    "sourcePage": "https://commons.wikimedia.org/wiki/File:LDraw_part_3003_in_LeoCAD.png",
+    "focus": "Exact cylindrical top stud spacing, sharp rectangular brick edges, classic glossy plastic shading",
+    "caption": "Demonstrates iconic modular stud grid proportions, crisp bevels, and uniform primary plastic specular response."
+  },
+  {
+    "id": "retro-classic-stepped-structure",
+    "title": "Modular Stepped Brick Pyramid (LDraw / LeoCAD 3D)",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/b/b7/LDraw_pyramid_model_in_LeoCAD.png",
+    "license": "CC BY 4.0",
+    "sourcePage": "https://commons.wikimedia.org/wiki/File:LDraw_pyramid_model_in_LeoCAD.png",
+    "focus": "Stepped voxel/brick-grid massing, strict 1-stud grid quantization, bold primary color bands",
+    "caption": "Demonstrates strictly quantized brick-grid stacking where curves and slopes are achieved through crisp stepped increments."
+  },
+  {
+    "id": "retro-classic-vehicle-build",
+    "title": "Studded Modular Brick Vehicle Build (LeoCAD 3D)",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/1/13/LeoCAD_Screenshot_Flyer_from_LEGO_Masters_DK_S01E07.png",
+    "license": "CC BY 2.0",
+    "sourcePage": "https://commons.wikimedia.org/wiki/File:LeoCAD_Screenshot_Flyer_from_LEGO_Masters_DK_S01E07.png",
+    "focus": "Complex silhouette built exclusively from quantized orthogonal bricks, slopes, studs, and classic color blocking",
+    "caption": "Demonstrates how rich retro-classic silhouettes emerge from strict modular brick increments, visible top studs, and crisp color separation."
+  }
+]

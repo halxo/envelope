@@ -1,0 +1,29 @@
+[
+  {
+    "id": "low-poly-trucks",
+    "title": "Low Poly Box Trucks (Blender 3D)",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/0/05/Blender_3D_Models_of_Low_Poly_Box_Trucks.png",
+    "license": "CC0",
+    "sourcePage": "https://commons.wikimedia.org/wiki/File:Blender_3D_Models_of_Low_Poly_Box_Trucks.png",
+    "focus": "Hard-surface vehicle silhouette, flat-shaded color blocking, readable recessed cab windows",
+    "caption": "Demonstrates clean faceted geometry, flat-color material slots with zero noisy photoreal textures, chunky readable wheel arches, and strong silhouette clarity."
+  },
+  {
+    "id": "low-poly-forest",
+    "title": "Low Poly Forest Environment (Blender 3D)",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/e/eb/Low_Poly_Forest_in_Blender.png",
+    "license": "CC BY 4.0",
+    "sourcePage": "https://commons.wikimedia.org/wiki/File:Low_Poly_Forest_in_Blender.png",
+    "focus": "Faceted foliage cones, rock planes, color temperature contrast between warm wood and cool greens",
+    "caption": "Demonstrates deliberate planar triangulation on organic assets (trees, rocks, terrain) where every facet catches directional light cleanly."
+  },
+  {
+    "id": "low-poly-water-ice",
+    "title": "Low Poly Water and Ice (Blender 3D)",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/1/19/Low_Poly_Water_with_Ice_in_Blender.png",
+    "license": "CC BY 4.0",
+    "sourcePage": "https://commons.wikimedia.org/wiki/File:Low_Poly_Water_with_Ice_in_Blender.png",
+    "focus": "Crisp planar water facets, icy geometric chunks, high readability with minimal vertex density",
+    "caption": "Demonstrates crisp angular triangulation, matte-to-satin roughness contrast, and cohesive pastel/cool palette grouping."
+  }
+]

@@ -1,0 +1,38 @@
+{
+  "id": "realistic-pbr",
+  "name": "Realistic PBR",
+  "tagline": "Physically accurate real-world proportions, micro-beveled engineering details, strict PBR material calibration, and cinematic Future lighting.",
+  "polyBudgetRange": "1,500–6,000 tris (props) / 6,000–10,000 tris per modular sub-mesh (hero/arch)",
+  "studToMeter": 0.28,
+  "shading": "weighted-smooth-high-precision",
+  "lightingPreset": {
+    "Technology": "Future",
+    "Brightness": 2.6,
+    "ClockTime": 16.0,
+    "GlobalShadows": true,
+    "OutdoorAmbient": [84, 92, 108],
+    "Ambient": [36, 38, 44],
+    "ColorShift_Top": [255, 240, 222],
+    "EnvironmentDiffuseScale": 1.0,
+    "EnvironmentSpecularScale": 1.0,
+    "ExposureCompensation": -0.1,
+    "Atmosphere": {
+      "Density": 0.34,
+      "Offset": 0.15,
+      "Color": [199, 206, 218],
+      "Decay": [106, 114, 130],
+      "Glare": 0.42,
+      "Haze": 2.2
+    },
+    "ColorCorrection": {
+      "Brightness": -0.02,
+      "Contrast": 0.14,
+      "Saturation": -0.06
+    },
+    "Bloom": {
+      "Intensity": 0.22,
+      "Size": 24,
+      "Threshold": 1.4
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "id": "cartoony",
+  "name": "Cartoony Stylized",
+  "tagline": "Chunky exaggerated silhouettes, plump rounded bevels, playful tapered proportions, saturated joyful colors, and expressive hand-crafted charm.",
+  "polyBudgetRange": "500–3,000 tris (props) / 3,000–8,500 tris (hero/buildings)",
+  "studToMeter": 0.28,
+  "shading": "smooth-with-wide-rounded-bevels",
+  "lightingPreset": {
+    "Technology": "ShadowMap",
+    "Brightness": 2.7,
+    "ClockTime": 14.0,
+    "GlobalShadows": true,
+    "OutdoorAmbient": [162, 174, 212],
+    "Ambient": [85, 88, 110],
+    "ColorShift_Top": [255, 244, 214],
+    "Atmosphere": {
+      "Density": 0.2,
+      "Offset": 0.3,
+      "Color": [212, 232, 255],
+      "Decay": [132, 165, 224],
+      "Glare": 0.22,
+      "Haze": 1.0
+    },
+    "ColorCorrection": {
+      "Brightness": 0.04,
+      "Contrast": 0.1,
+      "Saturation": 0.24
+    },
+    "Bloom": {
+      "Intensity": 0.35,
+      "Size": 22,
+      "Threshold": 1.15
+    }
+  }
+}
