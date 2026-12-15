@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1200" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0b0f17"/>
+      <stop offset="55%" stop-color="#111827"/>
+      <stop offset="100%" stop-color="#0d1322"/>
+    </linearGradient>
+    <radialGradient id="indigoGlow" cx="0.22" cy="0.32" r="0.55">
+      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#6366f1" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="cyanGlow" cx="0.82" cy="0.72" r="0.48">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="accentStroke" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#818cf8"/>
+      <stop offset="55%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+    <linearGradient id="cubeTop" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#818cf8" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.75"/>
+    </linearGradient>
+    <linearGradient id="cubeLeft" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4f46e5" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#1e1b4b" stop-opacity="0.9"/>
+    </linearGradient>
+    <linearGradient id="cubeRight" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0284c7" stop-opacity="0.75"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.9"/>
+    </linearGradient>
+    <pattern id="subtleGrid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#94a3b8" stroke-opacity="0.06" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <!-- Base container -->
+  <rect x="1" y="1" width="1198" height="318" rx="18" fill="url(#bgGrad)" stroke="#263147" stroke-width="2"/>
+  <rect x="2" y="2" width="1196" height="316" rx="17" fill="url(#subtleGrid)"/>
+  <rect x="2" y="2" width="1196" height="316" rx="17" fill="url(#indigoGlow)"/>
+  <rect x="2" y="2" width="1196" height="316" rx="17" fill="url(#cyanGlow)"/>
+
+  <!-- Decorative right-side wireframe mesh horizon -->
+  <g opacity="0.22" stroke="url(#accentStroke)" stroke-width="1.2">
+    <polygon points="990,56 1096,108 990,160 884,108" fill="none"/>
+    <polygon points="990,160 1096,108 1096,212 990,264" fill="none"/>
+    <polygon points="990,160 884,108 884,212 990,264" fill="none"/>
+    <line x1="990" y1="56" x2="990" y2="264" stroke-dasharray="4 4"/>
+    <line x1="884" y1="108" x2="1096" y2="212" stroke-dasharray="4 4"/>
+    <line x1="1096" y1="108" x2="884" y2="212" stroke-dasharray="4 4"/>
+    <circle cx="990" cy="56" r="4" fill="#818cf8"/>
+    <circle cx="1096" cy="108" r="4" fill="#38bdf8"/>
+    <circle cx="884" cy="108" r="4" fill="#38bdf8"/>
+    <circle cx="990" cy="160" r="4.5" fill="#34d399"/>
+    <circle cx="990" cy="264" r="4" fill="#818cf8"/>
+  </g>
+
+  <!-- Left Isometric Emblem -->
+  <g transform="translate(76, 68)">
+    <rect x="0" y="0" width="132" height="132" rx="28" fill="#131b2e" stroke="url(#accentStroke)" stroke-width="2"/>
+    <!-- Isometric 3D block inside framing envelope -->
+    <polygon points="66,24 106,46 66,68 26,46" fill="url(#cubeTop)" stroke="#e0e7ff" stroke-opacity="0.45" stroke-width="1.2"/>
+    <polygon points="26,46 66,68 66,110 26,88" fill="url(#cubeLeft)" stroke="#c7d2fe" stroke-opacity="0.3" stroke-width="1.2"/>
+    <polygon points="106,46 66,68 66,110 106,88" fill="url(#cubeRight)" stroke="#bae6fd" stroke-opacity="0.3" stroke-width="1.2"/>
+    <!-- Crisp envelope chevron accent -->
+    <path d="M 26 46 L 66 74 L 106 46" fill="none" stroke="#ffffff" stroke-opacity="0.85" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Title & Tagline -->
+  <g transform="translate(242, 86)">
+    <rect x="0" y="-12" width="218" height="24" rx="12" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+    <circle cx="14" cy="0" r="4" fill="#34d399"/>
+    <text x="26" y="4" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" letter-spacing="0.8">ROBLOX STUDIO + BLENDER MCP</text>
+
+    <text x="0" y="64" fill="#f8fafc" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="56" font-weight="800" letter-spacing="-1.2">ENVELOPE</text>
+    <text x="2" y="100" fill="#94a3b8" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="500">Turn any AI coding agent into a full-map Roblox game studio.</text>
+  </g>
+
+  <!-- Bottom capability pills -->
+  <g transform="translate(76, 238)" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="600">
+    <rect x="0" y="0" width="222" height="38" rx="10" fill="#161f33" stroke="#2d3b59" stroke-width="1.2"/>
+    <circle cx="18" cy="19" r="5" fill="#818cf8"/>
+    <text x="32" y="24" fill="#e2e8f0">Gemini Prompt Gate</text>
+
+    <rect x="238" y="0" width="246" height="38" rx="10" fill="#161f33" stroke="#2d3b59" stroke-width="1.2"/>
+    <circle cx="256" cy="19" r="5" fill="#38bdf8"/>
+    <text x="270" y="24" fill="#e2e8f0">2-3x Blender Visual Critique</text>
+
+    <rect x="500" y="0" width="248" height="38" rx="10" fill="#161f33" stroke="#2d3b59" stroke-width="1.2"/>
+    <circle cx="518" cy="19" r="5" fill="#34d399"/>
+    <text x="532" y="24" fill="#e2e8f0">Full-Map Terrain &amp; Instancing</text>
+
+    <rect x="764" y="0" width="284" height="38" rx="10" fill="#161f33" stroke="#2d3b59" stroke-width="1.2"/>
+    <circle cx="782" cy="19" r="5" fill="#f59e0b"/>
+    <text x="796" y="24" fill="#e2e8f0">Parallel Headless Workers · 56 Tools</text>
+  </g>
+</svg>
