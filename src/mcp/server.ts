@@ -6,16 +6,31 @@ import {
 import type { AssetPipeline, DeclareAssetInput } from "../blender/assetPipeline.ts";
 import type { BlenderExecutor } from "../blender/blenderMcpClient.ts";
 import {
+  HeadlessBlenderPool,
+  type HeadlessBuildJobInput,
+  type HeadlessExportJobInput,
+  type HeadlessRefineJobInput,
+} from "../blender/headlessWorkerPool.ts";
+import {
   PBR_PRESET_NAMES,
   buildApplyPbrPresetScript,
   buildBakePbrTexturesScript,
   type PbrPresetName,
 } from "../blender/pbrBakeScript.ts";
-import { extractEnvelopeJson } from "../blender/renderRigScript.ts";
+import {
+  buildResetWorkspaceScript,
+  extractEnvelopeJson,
+} from "../blender/renderRigScript.ts";
+import {
+  buildAssembleZoneSceneScript,
+  type ZoneBlendPlacement,
+} from "../blender/sceneRigScript.ts";
 import { STATE_DIR } from "../core/config.ts";
 import type {
   ArticulatedSubPartSpec,
+  AssetRole,
   EnvelopeConfig,
+  GameBuildOrder,
   GamePhaseId,
   PivotPresetMode,
 } from "../core/types.ts";
@@ -27,6 +42,13 @@ import {
   VFX_PRESET_NAMES,
   type GameFeelModuleName,
 } from "../roblox/gameFeelRuntime.ts";
+import { validateLuauSyntax } from "../roblox/luauValidator.ts";
+import {
+  WORLD_SYSTEMS_MODULES,
+  WORLD_SYSTEMS_MODULE_NAMES,
+  buildWorldZonesConfigLuau,
+  type WorldSystemModuleName,
+} from "../roblox/worldSystemsRuntime.ts";
 import type { StudioCommandDispatcher } from "../roblox/studioBridge.ts";
 import {
   McpStdioServer,
@@ -54,6 +76,7 @@ export interface EnvelopeMcpDeps {
   layoutManager?: LayoutManager;
   scenePipeline?: ScenePipeline;
   gameDirector?: GameDirector;
+  headlessPool?: HeadlessBlenderPool;
 }
 
 export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
@@ -61,6 +84,7 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
   const layoutManager = deps.layoutManager ?? new LayoutManager();
   const scenePipeline = deps.scenePipeline ?? new ScenePipeline(new SceneCritic(vault));
   const gameDirector = deps.gameDirector ?? new GameDirector();
+  const headlessPool = deps.headlessPool ?? new HeadlessBlenderPool();
   const server = new McpStdioServer("envelope-roblox-mcp", "0.1.0");
 
   // =========================================================================
@@ -226,7 +250,7 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
   server.registerTool({
     name: "init_game_plan",
     description:
-      "Initializes a persisted 6-phase Game Plan (.envelope/game-plan.json: layout -> environment -> hero_assets -> dressing -> scene_review -> gameplay_and_qa) so complex full-game builds stay organized and crash-resumable across sessions.",
+      "Initializes a persisted Playable-First 7-phase Game Plan (.envelope/game-plan.json: layout -> playable_slice -> environment -> hero_assets [unlimited hero models sliced into focused batches!] -> dressing -> scene_review -> gameplay_and_qa) so full-game builds stay playable early and crash-resumable across sessions.",
     inputSchema: {
       type: "object",
       required: ["title", "originalPrompt"],
@@ -235,6 +259,15 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
         originalPrompt: { type: "string" },
         refinedBlueprint: { type: "string" },
         styleId: { type: "string" },
+        buildOrder: {
+          type: "string",
+          enum: ["playable-first", "art-first"],
+          description: "Defaults to 'playable-first' (working vertical slice BEFORE heavy 3D asset batches).",
+        },
+        heroBatchSize: {
+          type: "number",
+          description: "How many hero models to focus on per turn in hero_assets (default 3; total hero models are UNLIMITED).",
+        },
       },
     },
     handler: async (args) => {
@@ -247,6 +280,11 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
             typeof args.refinedBlueprint === "string" ? args.refinedBlueprint : undefined,
           styleId: typeof args.styleId === "string" ? args.styleId : place.activeStyleId,
           placeId: place.placeId,
+          buildOrder:
+            args.buildOrder === "art-first"
+              ? ("art-first" as GameBuildOrder)
+              : ("playable-first" as GameBuildOrder),
+          heroBatchSize: typeof args.heroBatchSize === "number" ? args.heroBatchSize : undefined,
         },
         place.activeStyleId,
         place.placeId,
@@ -254,7 +292,8 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
       return jsonResult({
         ok: true,
         plan,
-        nextStep: "Begin Phase 1 ('layout'): call declare_world_layout, studio_scaffold_world_anchors, studio_install_articulation_runtime, and declare_assets, then complete_game_phase(phaseId='layout').",
+        nextStep:
+          "Begin Phase 1 ('layout'): call declare_world_layout, studio_scaffold_world_anchors, studio_install_articulation_runtime, studio_install_game_feel_runtime, check search_asset_library, and declare_assets (unlimited hero assets!), then complete_game_phase(phaseId='layout').",
       });
     },
   });
@@ -262,7 +301,7 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
   server.registerTool({
     name: "get_game_plan_status",
     description:
-      "Returns the persisted 6-phase Game Plan plus live completion metrics across layout, environment/hero/dressing assets, and whole-scene critiques.",
+      "Returns the persisted Game Plan plus live completion metrics across layout, environment/hero/dressing assets, hero batch progress, and whole-scene critiques.",
     inputSchema: { type: "object", properties: {} },
     handler: async () => {
       const plan = gameDirector.getPlan();
@@ -280,10 +319,25 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
   server.registerTool({
     name: "get_next_phase_brief",
     description:
-      "Generates a compact, crash-resumable continuation brief listing ONLY the unfinished work for the active phase (skipping already-exported assets and completed phases).",
-    inputSchema: { type: "object", properties: {} },
-    handler: async () => {
-      const res = gameDirector.buildNextPhaseBrief(getLiveWorldState());
+      "Generates a compact, crash-resumable continuation brief listing ONLY the unfinished work for the active phase — automatically slicing unlimited hero/environment/dressing queues into focused batches (default 3 models per turn) grouped cleanly by map zone.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        batchSize: {
+          type: "number",
+          description: "Optional per-turn batch size override (1-10) for asset phases.",
+        },
+        zoneId: {
+          type: "string",
+          description: "Optional zone/room ID from declare_world_layout to focus this turn strictly on one district/zone.",
+        },
+      },
+    },
+    handler: async (args) => {
+      const res = gameDirector.buildNextPhaseBrief(getLiveWorldState(), {
+        batchSizeOverride: typeof args.batchSize === "number" ? args.batchSize : undefined,
+        zoneId: typeof args.zoneId === "string" && args.zoneId.trim() ? args.zoneId.trim() : undefined,
+      });
       return textResult(res.brief);
     },
   });
@@ -298,7 +352,15 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
       properties: {
         phaseId: {
           type: "string",
-          enum: ["layout", "environment", "hero_assets", "dressing", "scene_review", "gameplay_and_qa"],
+          enum: [
+            "layout",
+            "playable_slice",
+            "environment",
+            "hero_assets",
+            "dressing",
+            "scene_review",
+            "gameplay_and_qa",
+          ],
         },
         notes: { type: "string", description: "Brief summary of what was completed in this phase." },
         skip: {
@@ -337,12 +399,12 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
   server.registerTool({
     name: "declare_world_layout",
     description:
-      "MILESTONE 1 FIRST STEP for any game/environment: declares and validates the Spatial Layout Graph (rooms/zones with R15-safe doorways >=4.5x7.5 studs and ceilings >=10 studs, SpawnLocation + lookAt sightline, and named 3D prop anchors). Returns exact right-handed Blender meter coordinates matching Roblox studs.",
+      "FIRST STEP for any game/map: declares and validates the Multi-Zone Spatial Layout Graph (connected buildings/zones with R15-safe doorways >=4.5x7.5 studs and ceilings >=10 studs, BFS reachability & overlap checks, walkable ramp/stair slopes <=42 deg, optional Terrain biome + flat building pads + perimeter horizon framing, SpawnLocation + lookAt sightline, and named 3D prop anchors). Returns exact right-handed Blender meter coordinates matching Roblox studs.",
     inputSchema: {
       type: "object",
       required: ["worldName", "rooms", "spawnPoint", "anchors"],
       properties: {
-        worldName: { type: "string", description: "Workspace folder name (e.g. ReactorFacility)." },
+        worldName: { type: "string", description: "Workspace folder name (e.g. ReactorComplex)." },
         settingType: { type: "string", enum: ["indoor", "outdoor", "hybrid"] },
         styleId: { type: "string" },
         rooms: {
@@ -353,6 +415,20 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
             properties: {
               id: { type: "string" },
               name: { type: "string" },
+              zoneType: {
+                type: "string",
+                enum: [
+                  "indoor_room",
+                  "building",
+                  "corridor",
+                  "courtyard",
+                  "outdoor_zone",
+                  "street",
+                  "plaza",
+                  "rooftop",
+                  "tunnel",
+                ],
+              },
               centerStuds: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 },
               sizeStuds: {
                 type: "array",
@@ -362,6 +438,8 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
                 description: "[widthStuds, depthStuds, heightStuds]",
               },
               wallThicknessStuds: { type: "number" },
+              carveTerrainPad: { type: "boolean" },
+              padMaterial: { type: "string", description: "Terrain material for carved pad e.g. Concrete, Asphalt, Cobblestone, Grass." },
               environmentAssets: { type: "array", items: { type: "string" } },
               openings: {
                 type: "array",
@@ -379,6 +457,67 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
                 },
               },
             },
+          },
+        },
+        connections: {
+          type: "array",
+          description: "Walkable connections linking rooms/zones (doorway, corridor, road, path, bridge, stairs, ramp, portal). Validated for BFS reachability from Spawn and <=42 deg slope.",
+          items: {
+            type: "object",
+            required: ["id", "fromRoomId", "toRoomId", "kind"],
+            properties: {
+              id: { type: "string" },
+              fromRoomId: { type: "string" },
+              toRoomId: { type: "string" },
+              kind: {
+                type: "string",
+                enum: ["doorway", "corridor", "road", "path", "bridge", "stairs", "ramp", "portal"],
+              },
+              widthStuds: { type: "number" },
+              waypointsStuds: {
+                type: "array",
+                items: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 },
+              },
+              surfaceMaterial: { type: "string" },
+              notes: { type: "string" },
+            },
+          },
+        },
+        terrain: {
+          type: "object",
+          description: "Optional macro Roblox Smooth Terrain spec for outdoor/hybrid worlds.",
+          required: ["biome", "sizeStuds"],
+          properties: {
+            biome: {
+              type: "string",
+              enum: [
+                "flat_grounds",
+                "rolling_hills",
+                "coastal_island",
+                "industrial_valley",
+                "canyon_basin",
+                "snowy_highlands",
+              ],
+            },
+            sizeStuds: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
+            baseElevationStuds: { type: "number" },
+            maxReliefStuds: { type: "number" },
+            waterLevelStuds: { type: "number" },
+            seed: { type: "number" },
+            perimeterWallHeightStuds: { type: "number" },
+          },
+        },
+        perimeter: {
+          type: "object",
+          description: "Horizon boundary framing so the player never sees an empty void edge.",
+          required: ["kind", "boundsStuds"],
+          properties: {
+            kind: {
+              type: "string",
+              enum: ["natural_cliffs", "fence_line", "water_coastline", "city_skyline", "interior_walls"],
+            },
+            boundsStuds: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
+            notes: { type: "string" },
           },
         },
         spawnPoint: {
@@ -432,7 +571,7 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
               text: JSON.stringify(
                 {
                   rejected: true,
-                  reason: "Spatial layout failed R15 clearance / containment validation. Fix every 'error' issue and call declare_world_layout again.",
+                  reason: "Spatial layout failed R15 clearance / connectivity / overlap / slope validation. Fix every 'error' issue and call declare_world_layout again.",
                   validationIssues: result.layout.validationIssues,
                 },
                 null,
@@ -447,7 +586,7 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
         layout: result.layout,
         blenderCoordinates: result.blenderCoordinates,
         nextStep:
-          "Call studio_scaffold_world_anchors, then declare_assets covering all 3 layers (environment, hero, dressing) bound to these anchorIds.",
+          "Call studio_scaffold_world_anchors, studio_generate_terrain (if terrain is declared), studio_build_paths (if multi-zone connections exist), then declare_assets covering all 3 layers (environment, unlimited hero models, and modular/scatter dressing) bound to zoneId/anchorIds.",
       });
     },
   });
@@ -509,12 +648,553 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
   });
 
   server.registerTool({
-    name: "critique_assembled_scene",
+    name: "studio_generate_terrain",
     description:
-      "Runs Envelope's Whole-Scene Blender Render Rig (player_eye at spawn, hero_three_quarter, opposite_corner, top_floorplan with auto-hidden ceilings + 5.5-stud cyan R15 scale dummy) and sends all 4 renders + layout graph + active style references to Gemini Level-Design Critic.",
+      "FULL-MAP WORLD BUILDER: Generates smooth Roblox Studio Terrain (Workspace.Terrain) using a biome preset (flat_grounds, rolling_hills, coastal_island, industrial_valley, canyon_basin, snowy_highlands), optional water plane, natural perimeter cliff walls to hide void edges, and AUTOMATICALLY carves flat grounded building pads under every building/zone declared in declare_world_layout (wrapped in Undo).",
     inputSchema: {
       type: "object",
       properties: {
+        biome: {
+          type: "string",
+          enum: [
+            "flat_grounds",
+            "rolling_hills",
+            "coastal_island",
+            "industrial_valley",
+            "canyon_basin",
+            "snowy_highlands",
+          ],
+          description: "Defaults to layout.terrain.biome or 'rolling_hills'.",
+        },
+        sizeStuds: {
+          type: "array",
+          items: { type: "number" },
+          minItems: 2,
+          maxItems: 2,
+          description: "[widthX, depthZ] studs (e.g. [360, 360]). Defaults to layout.terrain.sizeStuds or auto-sized around layout rooms + 120 stud margin.",
+        },
+        baseElevationStuds: { type: "number" },
+        maxReliefStuds: { type: "number" },
+        waterLevelStuds: { type: "number" },
+        perimeterWallHeightStuds: { type: "number" },
+        seed: { type: "number" },
+        clearExisting: { type: "boolean", description: "Defaults to true." },
+        removeBaseplate: { type: "boolean", description: "Defaults to true." },
+      },
+    },
+    handler: async (args) => {
+      const layout = layoutManager.getLayout();
+      const bounds = layoutManager.computeMapBoundsStuds(layout);
+      const tSpec = layout?.terrain;
+
+      const sizeStuds = Array.isArray(args.sizeStuds)
+        ? args.sizeStuds
+        : tSpec?.sizeStuds ??
+          (bounds
+            ? [
+                Math.max(160, Math.ceil((bounds.widthStuds + 140) / 16) * 16),
+                Math.max(160, Math.ceil((bounds.depthStuds + 140) / 16) * 16),
+              ]
+            : [320, 320]);
+
+      const pads = (layout?.rooms ?? [])
+        .filter((r) => {
+          if (r.carveTerrainPad === false) return false;
+          if (r.carveTerrainPad === true) return true;
+          return r.zoneType !== "outdoor_zone";
+        })
+        .map((r) => ({
+          id: r.id,
+          centerStuds: r.centerStuds,
+          sizeStuds: r.sizeStuds,
+          padMaterial: r.padMaterial ?? (r.zoneType === "courtyard" || r.zoneType === "plaza" ? "Cobblestone" : "Concrete"),
+        }));
+
+      const res = await studio.sendCommand(
+        "generate_terrain",
+        {
+          biome: typeof args.biome === "string" ? args.biome : (tSpec?.biome ?? "rolling_hills"),
+          sizeStuds,
+          centerStuds: bounds?.centerStuds ?? [0, 0, 0],
+          baseElevationStuds:
+            typeof args.baseElevationStuds === "number"
+              ? args.baseElevationStuds
+              : (tSpec?.baseElevationStuds ?? 0),
+          maxReliefStuds:
+            typeof args.maxReliefStuds === "number"
+              ? args.maxReliefStuds
+              : (tSpec?.maxReliefStuds ?? 22),
+          waterLevelStuds:
+            typeof args.waterLevelStuds === "number"
+              ? args.waterLevelStuds
+              : tSpec?.waterLevelStuds,
+          perimeterWallHeightStuds:
+            typeof args.perimeterWallHeightStuds === "number"
+              ? args.perimeterWallHeightStuds
+              : (tSpec?.perimeterWallHeightStuds ?? 0),
+          seed: typeof args.seed === "number" ? args.seed : (tSpec?.seed ?? 1337),
+          clearExisting: args.clearExisting !== false,
+          removeBaseplate: args.removeBaseplate !== false,
+          pads,
+        },
+        45_000,
+      );
+      return jsonResult({ ok: true, padsCarved: pads.length, result: res });
+    },
+  });
+
+  server.registerTool({
+    name: "studio_build_paths",
+    description:
+      "FULL-MAP WORLD BUILDER: Builds smooth terrain-painted roads/trails (clearing blocking hills) and clean walkable ramps/bridges/stairs connecting every declared zone in declare_world_layout.connections (wrapped in Undo).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        useTerrainPaint: {
+          type: "boolean",
+          description: "Override whether roads/paths paint directly into Roblox Smooth Terrain (default true for roads/paths, false for bridges/ramps/stairs).",
+        },
+        connections: {
+          type: "array",
+          description: "Optional explicit connections override; defaults to layout.connections.",
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string" },
+              fromRoomId: { type: "string" },
+              toRoomId: { type: "string" },
+              kind: { type: "string" },
+              widthStuds: { type: "number" },
+              surfaceMaterial: { type: "string" },
+              waypointsStuds: {
+                type: "array",
+                items: { type: "array", items: { type: "number" } },
+              },
+            },
+          },
+        },
+      },
+    },
+    handler: async (args) => {
+      const layout = layoutManager.getLayout();
+      const rawConns = Array.isArray(args.connections)
+        ? (args.connections as Array<Record<string, unknown>>)
+        : (layout?.connections ?? []).map((c) => ({ ...c }));
+
+      if (rawConns.length === 0) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "No connections found. Declare multi-zone `connections` in declare_world_layout or pass explicit `connections`.",
+            },
+          ],
+        };
+      }
+
+      const roomById = new Map((layout?.rooms ?? []).map((r) => [r.id, r]));
+      const resolved = rawConns.map((c) => {
+        const fromRoom = typeof c.fromRoomId === "string" ? roomById.get(c.fromRoomId) : undefined;
+        const toRoom = typeof c.toRoomId === "string" ? roomById.get(c.toRoomId) : undefined;
+        const waypoints =
+          Array.isArray(c.waypointsStuds) && c.waypointsStuds.length >= 2
+            ? c.waypointsStuds
+            : fromRoom && toRoom
+              ? [fromRoom.centerStuds, toRoom.centerStuds]
+              : [];
+        return {
+          id: c.id,
+          kind: c.kind ?? "path",
+          widthStuds: c.widthStuds ?? 8,
+          surfaceMaterial: c.surfaceMaterial,
+          useTerrainPaint:
+            typeof args.useTerrainPaint === "boolean" ? args.useTerrainPaint : undefined,
+          waypointsStuds: waypoints,
+        };
+      });
+
+      const res = await studio.sendCommand("build_paths", {
+        worldName: layout?.worldName ?? "GameWorld",
+        connections: resolved,
+      });
+      return jsonResult({ ok: true, connectionsProcessed: resolved.length, result: res });
+    },
+  });
+
+  server.registerTool({
+    name: "studio_place_asset_instances",
+    description:
+      "FULL-MAP 1-TO-MANY MODULAR KIT INSTANCER: Stamps 1 Blender asset (wall panel, streetlight, fence, column, tree, crate) N times across the map in Roblox Studio! If the real mesh is imported, clones the real mesh; otherwise places Auto-Swap-ready placeholders so importing ONE .glb replaces ALL N instances at once via studio_autoswap_imported_meshes.",
+    inputSchema: {
+      type: "object",
+      required: ["assetName"],
+      properties: {
+        assetName: { type: "string", description: "Declared Blender asset name (or library asset name)." },
+        parentPath: { type: "string", description: "Defaults to Workspace.<WorldName>.Instances.<assetName>." },
+        snapToGround: { type: "boolean", description: "Raycast downward onto Terrain/floors for each instance (default false for exact modular architecture, true for outdoor props)." },
+        instances: {
+          type: "array",
+          description: "Explicit array of placement transforms.",
+          items: {
+            type: "object",
+            required: ["position"],
+            properties: {
+              name: { type: "string" },
+              position: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 },
+              rotationDeg: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 },
+              scale: { type: "number" },
+              zoneId: { type: "string" },
+            },
+          },
+        },
+        lineGrid: {
+          type: "object",
+          description: "Convenience generator: stamps `count` evenly spaced instances along a line from `start` to `end` (great for streetlights, fences, modular walls, bollards!).",
+          required: ["start", "end", "count"],
+          properties: {
+            start: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 },
+            end: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 },
+            count: { type: "number" },
+            rotationDeg: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 },
+            scale: { type: "number" },
+            zoneId: { type: "string" },
+          },
+        },
+      },
+    },
+    handler: async (args) => {
+      const assetName = String(args.assetName ?? "");
+      const tracked = pipeline.getAsset(assetName);
+      const layout = layoutManager.getLayout();
+      const lastPass = tracked?.passes[tracked.passes.length - 1];
+      const sizeStuds = lastPass?.meshDiagnostics.dimensionsStuds ?? tracked?.targetStudSize ?? [4, 4, 4];
+
+      let instances: Array<Record<string, unknown>> = Array.isArray(args.instances)
+        ? (args.instances as Array<Record<string, unknown>>)
+        : [];
+
+      if (instances.length === 0 && args.lineGrid && typeof args.lineGrid === "object") {
+        const lg = args.lineGrid as {
+          start: [number, number, number];
+          end: [number, number, number];
+          count: number;
+          rotationDeg?: [number, number, number];
+          scale?: number;
+          zoneId?: string;
+        };
+        const n = Math.max(1, Math.min(200, Math.round(lg.count)));
+        instances = [];
+        for (let i = 0; i < n; i++) {
+          const t = n === 1 ? 0 : i / (n - 1);
+          instances.push({
+            position: [
+              lg.start[0] + (lg.end[0] - lg.start[0]) * t,
+              lg.start[1] + (lg.end[1] - lg.start[1]) * t,
+              lg.start[2] + (lg.end[2] - lg.start[2]) * t,
+            ],
+            rotationDeg: lg.rotationDeg ?? [0, 0, 0],
+            scale: lg.scale ?? 1,
+            zoneId: lg.zoneId,
+          });
+        }
+      }
+
+      if (instances.length === 0) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: "Provide either non-empty `instances` or `lineGrid`." }],
+        };
+      }
+
+      const defaultParent = layout
+        ? `Workspace.${layout.worldName}.Instances.${assetName.replace(/[^a-zA-Z0-9_-]/g, "_")}`
+        : `Workspace.Instances.${assetName.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+
+      const res = await studio.sendCommand("place_asset_instances", {
+        assetName,
+        parentPath: typeof args.parentPath === "string" ? args.parentPath : defaultParent,
+        localFilePath: tracked?.exportedFilePath ?? "",
+        role: tracked?.role ?? "dressing",
+        sizeStuds,
+        snapToGround: Boolean(args.snapToGround),
+        instances,
+      });
+      return jsonResult({ ok: true, requested: instances.length, result: res });
+    },
+  });
+
+  server.registerTool({
+    name: "studio_scatter_zone",
+    description:
+      "FULL-MAP ORGANIC BIOME/PROP SCATTER: Procedurally scatters 1 Blender asset (tree, boulder, bush, crate, rubble, street prop) N times across a declared outdoor/courtyard zone with Poisson minimum spacing, random yaw/scale variation, downward Terrain slope raycasting, and AUTOMATIC exclusion of all enclosed buildings & SpawnLocation! Importing ONE .glb auto-swaps ALL scattered copies.",
+    inputSchema: {
+      type: "object",
+      required: ["assetName", "zoneId", "count"],
+      properties: {
+        assetName: { type: "string" },
+        zoneId: { type: "string", description: "Room/zone ID from declare_world_layout." },
+        count: { type: "number", description: "Number of props to scatter (1-150)." },
+        minSpacingStuds: { type: "number", description: "Minimum distance between instances (default 6)." },
+        randomYaw: { type: "boolean", description: "Default true." },
+        minScale: { type: "number", description: "Default 0.85." },
+        maxScale: { type: "number", description: "Default 1.2." },
+        maxSlopeDeg: { type: "number", description: "Skip steep cliffs above this slope (default 35)." },
+        snapToGround: { type: "boolean", description: "Default true." },
+        seed: { type: "number" },
+        parentPath: { type: "string" },
+      },
+    },
+    handler: async (args) => {
+      const layout = layoutManager.getLayout();
+      if (!layout) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: "Declare a world layout first before calling studio_scatter_zone." }],
+        };
+      }
+      const zoneId = String(args.zoneId ?? "");
+      const zone = layoutManager.getRoom(zoneId);
+      if (!zone) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: `Unknown zoneId "${zoneId}" in active world layout.` }],
+        };
+      }
+
+      const assetName = String(args.assetName ?? "");
+      const tracked = pipeline.getAsset(assetName);
+      const lastPass = tracked?.passes[tracked.passes.length - 1];
+      const sizeStuds = lastPass?.meshDiagnostics.dimensionsStuds ?? tracked?.targetStudSize ?? [4, 4, 4];
+
+      // Auto-exclude all other enclosed buildings + a 12-stud clearance zone around SpawnLocation
+      const exclusionZones = [
+        ...layout.rooms
+          .filter(
+            (r) =>
+              r.id !== zone.id &&
+              (r.zoneType === "indoor_room" ||
+                r.zoneType === "building" ||
+                r.zoneType === "corridor" ||
+                !r.zoneType),
+          )
+          .map((r) => ({ centerStuds: r.centerStuds, sizeStuds: r.sizeStuds, marginStuds: 4 })),
+        {
+          centerStuds: layout.spawnPoint.positionStuds,
+          sizeStuds: [12, 12, 10],
+          marginStuds: 2,
+        },
+      ];
+
+      const defaultParent = `Workspace.${layout.worldName}.Scatter.${zoneId}_${assetName.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+      const res = await studio.sendCommand("scatter_zone", {
+        assetName,
+        zoneId,
+        zoneCenterStuds: zone.centerStuds,
+        zoneSizeStuds: zone.sizeStuds,
+        count: Number(args.count ?? 15),
+        minSpacingStuds: typeof args.minSpacingStuds === "number" ? args.minSpacingStuds : 6,
+        randomYaw: args.randomYaw !== false,
+        minScale: typeof args.minScale === "number" ? args.minScale : 0.85,
+        maxScale: typeof args.maxScale === "number" ? args.maxScale : 1.2,
+        maxSlopeDeg: typeof args.maxSlopeDeg === "number" ? args.maxSlopeDeg : 35,
+        snapToGround: args.snapToGround !== false,
+        seed: typeof args.seed === "number" ? args.seed : 4242,
+        exclusionZones,
+        localFilePath: tracked?.exportedFilePath ?? "",
+        role: tracked?.role ?? "dressing",
+        sizeStuds,
+        parentPath: typeof args.parentPath === "string" ? args.parentPath : defaultParent,
+      });
+      return jsonResult({ ok: true, result: res });
+    },
+  });
+
+  server.registerTool({
+    name: "studio_audit_map",
+    description:
+      "FULL-MAP LIVE STUDIO SPATIAL AUDIT: Raycasts every placed model/placeholder in Workspace.<WorldName> to detect floating objects (>0.75 studs above floor/terrain), objects over empty void, ungrounded SpawnLocation, pending placeholders vs swapped meshes, and sparse dead zones across all declared map zones.",
+    inputSchema: { type: "object", properties: {} },
+    handler: async () => {
+      const layout = layoutManager.getLayout();
+      const res = await studio.sendCommand("audit_map", {
+        worldName: layout?.worldName ?? "GameWorld",
+        rooms: layout?.rooms ?? [],
+      });
+      return jsonResult({ ok: true, audit: res });
+    },
+  });
+
+  server.registerTool({
+    name: "studio_verify_game_integrity",
+    description:
+      "MILESTONE 6 SHIP-READINESS QA: Compiles EVERY Script/LocalScript/ModuleScript in Roblox Studio using Roblox's real Luau compiler (loadstring), cross-checks WaitForChild/RemoteEvent/ModuleScript references to catch infinite yields, flags placeholder rbxassetid://0 IDs & pixel-only UIs, runs studio_audit_map, and returns a 0-100 Ship-Readiness Score + exact fix list.",
+    inputSchema: { type: "object", properties: {} },
+    handler: async () => {
+      const layout = layoutManager.getLayout();
+      const report = await studio.sendCommand(
+        "verify_game_integrity",
+        {
+          worldName: layout?.worldName ?? "GameWorld",
+          rooms: layout?.rooms ?? [],
+        },
+        30_000,
+      );
+      return jsonResult({ ok: true, report });
+    },
+  });
+
+  server.registerTool({
+    name: "studio_install_world_systems",
+    description:
+      "MILESTONE 6 LIVING WORLD SYSTEMS: Installs Envelope's 4 --!strict Luau World Systems into ReplicatedStorage.EnvelopeRuntime (ZoneAtmosphereController for zone entry banners/mood/ambient audio, ObjectiveWayfinder for 3D waypoint chevron+beam HUD, WorldInteractionKit for keycard/auto doors, elevators, pickups, inventory & Studio-safe DataStore, and NpcPatrolController for PathfindingService patrol/chase/dialogue NPCs) AND auto-generates WorldZonesConfig straight from declare_world_layout!",
+    inputSchema: {
+      type: "object",
+      properties: {
+        modules: {
+          type: "array",
+          items: { type: "string", enum: WORLD_SYSTEMS_MODULE_NAMES },
+          description: "Optional subset; defaults to installing all 4 Living World Systems modules.",
+        },
+        syncZonesConfig: {
+          type: "boolean",
+          description: "If true (default) and a world layout is declared, also generates ReplicatedStorage.EnvelopeRuntime.WorldZonesConfig.",
+        },
+      },
+    },
+    handler: async (args) => {
+      const selected: WorldSystemModuleName[] =
+        Array.isArray(args.modules) && args.modules.length > 0
+          ? args.modules
+              .map(String)
+              .filter((m): m is WorldSystemModuleName =>
+                WORLD_SYSTEMS_MODULE_NAMES.includes(m as WorldSystemModuleName),
+              )
+          : WORLD_SYSTEMS_MODULE_NAMES;
+
+      const installed: Array<{ module: string; path: string; result: unknown }> = [];
+      for (const modName of selected) {
+        const modPath = `ReplicatedStorage.EnvelopeRuntime.${modName}`;
+        const result = await studio.sendCommand("write_script", {
+          path: modPath,
+          className: "ModuleScript",
+          source: WORLD_SYSTEMS_MODULES[modName],
+        });
+        installed.push({ module: modName, path: modPath, result });
+      }
+
+      let zonesConfigPath: string | null = null;
+      const layout = layoutManager.getLayout();
+      if (args.syncZonesConfig !== false && layout) {
+        const cfgPath = "ReplicatedStorage.EnvelopeRuntime.WorldZonesConfig";
+        const cfgRes = await studio.sendCommand("write_script", {
+          path: cfgPath,
+          className: "ModuleScript",
+          source: buildWorldZonesConfigLuau(layout),
+        });
+        zonesConfigPath = cfgPath;
+        installed.push({ module: "WorldZonesConfig", path: cfgPath, result: cfgRes });
+      }
+
+      return jsonResult({
+        ok: true,
+        installedCount: installed.length,
+        zonesConfigSynced: Boolean(zonesConfigPath),
+        installed,
+      });
+    },
+  });
+
+  server.registerTool({
+    name: "blender_assemble_zone_scene",
+    description:
+      "FULL-MAP PER-ZONE SCENE ASSEMBLER: Clears Blender and automatically appends the saved `.blend` snapshots of all built assets belonging to `zoneId` (or the whole map if omitted) at their exact right-handed Blender meter coordinates & rotations, ready for `critique_assembled_scene(zoneId=...)`!",
+    inputSchema: {
+      type: "object",
+      properties: {
+        zoneId: {
+          type: "string",
+          description: "Optional zone/room ID from declare_world_layout; omit to assemble all zones with saved .blend snapshots.",
+        },
+      },
+    },
+    handler: async (args) => {
+      const layout = layoutManager.getLayout();
+      if (!layout) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: "Declare a world layout first before calling blender_assemble_zone_scene." }],
+        };
+      }
+      const zoneId =
+        typeof args.zoneId === "string" && args.zoneId.trim() ? args.zoneId.trim() : undefined;
+      const zone = zoneId ? layoutManager.getRoom(zoneId) : undefined;
+      if (zoneId && !zone) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: `Unknown zoneId "${zoneId}" in active layout.` }],
+        };
+      }
+
+      const assets = pipeline.listAssets();
+      const placements: ZoneBlendPlacement[] = [];
+
+      for (const asset of assets) {
+        const anchor = asset.anchorId ? layoutManager.getAnchor(asset.anchorId) : undefined;
+        const assetZone = asset.zoneId ?? anchor?.roomId;
+        if (zoneId && assetZone !== zoneId) continue;
+
+        const blendPath =
+          asset.bestBlendPath ?? asset.passes[asset.passes.length - 1]?.blendSnapshotPath;
+        if (!blendPath) continue;
+
+        const posStuds = anchor?.positionStuds ?? zone?.centerStuds ?? [0, 0, 0];
+        placements.push({
+          assetName: asset.name,
+          anchorId: anchor?.id ?? asset.id,
+          blendPath,
+          positionMeters: robloxStudsToBlenderMeters(posStuds),
+          rotationDeg: anchor?.rotationDeg ?? [0, 0, 0],
+        });
+      }
+
+      if (placements.length === 0) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: `No built assets with saved .blend snapshots found for ${zoneId ? `zone "${zoneId}"` : "the active layout"}. Run critique_critical_asset on assets first so per-pass .blend snapshots exist.`,
+            },
+          ],
+        };
+      }
+
+      const stdout = await blender.executePython(
+        buildAssembleZoneSceneScript({
+          zoneName: zone?.name ?? layout.worldName,
+          placements,
+        }),
+      );
+      return jsonResult({
+        ok: true,
+        zoneId: zoneId ?? null,
+        ...extractEnvelopeJson<Record<string, unknown>>(stdout),
+      });
+    },
+  });
+
+  server.registerTool({
+    name: "critique_assembled_scene",
+    description:
+      "Runs Envelope's Whole-Scene Blender Render Rig (player_eye at spawn or zone viewpoint, hero_three_quarter, opposite_corner, top_floorplan with auto-hidden ceilings + 5.5-stud cyan R15 scale dummy) and sends all 4 renders + layout graph + active style references to Gemini Level-Design Critic.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        zoneId: {
+          type: "string",
+          description: "Optional zone/room ID when critiquing one district/wing assembled via blender_assemble_zone_scene.",
+        },
         ceilingHideNames: {
           type: "array",
           items: { type: "string" },
@@ -538,14 +1218,18 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
       const ceilingHideNames = Array.isArray(args.ceilingHideNames)
         ? args.ceilingHideNames.map(String)
         : undefined;
+      const zoneId =
+        typeof args.zoneId === "string" && args.zoneId.trim() ? args.zoneId.trim() : undefined;
       const result = await scenePipeline.runSceneCritiquePass({
         layout,
         blender,
         config,
+        zoneId,
         ceilingHideNames,
       });
       return jsonResult({
         passNumber: result.pass.passNumber,
+        zoneId: zoneId ?? null,
         score: result.pass.score,
         verdict: result.pass.verdict,
         summary: result.pass.summary,
@@ -586,6 +1270,14 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
               anchorId: {
                 type: "string",
                 description: "Anchor ID from declare_world_layout for automatic placement in Studio.",
+              },
+              zoneId: {
+                type: "string",
+                description: "Zone/room ID from declare_world_layout for per-zone map tracking & assembly.",
+              },
+              isModularKit: {
+                type: "boolean",
+                description: "True if this single model will be instanced/scattered 5-100x across the map via studio_place_asset_instances or studio_scatter_zone.",
               },
               blenderObjects: { type: "array", items: { type: "string" } },
               articulatedSubParts: {
@@ -665,6 +1357,459 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
   });
 
   server.registerTool({
+    name: "blender_reset_workspace",
+    description:
+      "Clears all objects and purges orphan meshes/materials/images in the live Blender scene between hero models so building 20+ hero models never bloats Blender RAM or causes object/material name collisions. Optionally saves a safety .blend backup first.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        saveBackupName: {
+          type: "string",
+          description: "Optional filename stem to save under .envelope/work/backups/<name>.blend before clearing.",
+        },
+      },
+    },
+    handler: async (args) => {
+      const stem =
+        typeof args.saveBackupName === "string" && args.saveBackupName.trim()
+          ? args.saveBackupName.trim().replace(/[^a-zA-Z0-9_-]/g, "_")
+          : undefined;
+      const saveBeforeClearPath = stem
+        ? path.join(STATE_DIR, "work", "backups", `${stem}.blend`)
+        : undefined;
+      const stdout = await blender.executePython(
+        buildResetWorkspaceScript({ saveBeforeClearPath }),
+      );
+      return jsonResult({ ok: true, ...extractEnvelopeJson<Record<string, unknown>>(stdout) });
+    },
+  });
+
+  server.registerTool({
+    name: "blender_rollback_asset_pass",
+    description:
+      "Restores a tracked asset's saved per-pass .blend snapshot (defaulting to the highest-scoring 'best' pass) back into the live Blender scene. Use whenever a later modeling/baking pass regresses visually.",
+    inputSchema: {
+      type: "object",
+      required: ["assetId"],
+      properties: {
+        assetId: { type: "string", description: "Asset ID or name from declare_assets." },
+        passNumber: {
+          type: "string",
+          description: "Specific 1-based pass number (e.g. '1', '2') to restore, or 'best' (default) for the highest-scoring clean pass.",
+        },
+      },
+    },
+    handler: async (args) => {
+      const assetId = String(args.assetId ?? "");
+      const rawPass = args.passNumber;
+      const numericPass =
+        typeof rawPass === "number"
+          ? rawPass
+          : typeof rawPass === "string" && /^\d+$/.test(rawPass.trim())
+            ? Number(rawPass.trim())
+            : undefined;
+      const passNumber = numericPass ?? "best";
+      const res = await pipeline.rollbackAssetPass({ assetId, passNumber, blender });
+      return jsonResult({
+        ok: true,
+        assetId: res.asset.id,
+        assetName: res.asset.name,
+        restoredPassNumber: res.restoredPassNumber,
+        blendSnapshotPath: res.blendSnapshotPath,
+        meshObjects: res.meshObjects,
+      });
+    },
+  });
+
+  // =========================================================================
+  // 3.5 MILESTONE 7: PARALLEL HEADLESS BLENDER WORKER POOL
+  // =========================================================================
+
+  server.registerTool({
+    name: "blender_parallel_build_and_critique",
+    description:
+      "MILESTONE 7 PARALLEL WORKERS: Builds, renders (6 angles via crash-safe CYCLES_CPU), saves per-pass .blend snapshots, and runs Gemini Visual Critique for a BATCH of 2-6 declared hero/environment assets CONCURRENTLY in isolated `blender --background` processes! Much faster than sequential GUI modeling with zero RAM bloat or GPU deadlocks.",
+    inputSchema: {
+      type: "object",
+      required: ["jobs"],
+      properties: {
+        jobs: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["assetId", "pythonCode"],
+            properties: {
+              assetId: { type: "string", description: "Declared asset ID or exact name." },
+              pythonCode: { type: "string", description: "Complete bpy Python script constructing this model in a clean scene." },
+              blenderObjects: { type: "array", items: { type: "string" } },
+            },
+          },
+        },
+        maxConcurrency: {
+          type: "number",
+          description: "Parallel headless Blender processes (1-6, default auto based on CPU cores, typically 2-3).",
+        },
+      },
+    },
+    handler: async (args) => {
+      const jobs = (args.jobs as HeadlessBuildJobInput[]) ?? [];
+      if (jobs.length === 0) {
+        return { isError: true, content: [{ type: "text", text: "Provide at least one job in `jobs`." }] };
+      }
+      const res = await headlessPool.runParallelBuildAndCritique({
+        jobs,
+        pipeline,
+        config,
+        maxConcurrency: typeof args.maxConcurrency === "number" ? args.maxConcurrency : undefined,
+      });
+      return jsonResult({
+        ok: res.failed === 0,
+        webViewerUrl: `http://${config.bridge.host}:${config.bridge.port}/ui`,
+        ...res,
+      });
+    },
+  });
+
+  server.registerTool({
+    name: "blender_parallel_refine_and_critique",
+    description:
+      "MILESTONE 7 PARALLEL WORKERS: Opens each asset's saved `.blend` snapshot concurrently in isolated `blender --background` workers, applies its `refinePythonCode` (fixing Gemini weak points), renders Pass N+1, saves the new `.blend`, runs Gemini Visual Critique + deterministic regression guard, and returns all pass results in parallel.",
+    inputSchema: {
+      type: "object",
+      required: ["jobs"],
+      properties: {
+        jobs: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["assetId", "refinePythonCode"],
+            properties: {
+              assetId: { type: "string" },
+              refinePythonCode: { type: "string", description: "bpy Python edits applied directly on top of the saved .blend snapshot." },
+              fromPass: {
+                type: "string",
+                description: "'latest' (default), 'best', or a 1-based pass number string like '1' or '2'.",
+              },
+              blenderObjects: { type: "array", items: { type: "string" } },
+            },
+          },
+        },
+        maxConcurrency: { type: "number" },
+      },
+    },
+    handler: async (args) => {
+      const rawJobs = (args.jobs as Array<Record<string, unknown>>) ?? [];
+      if (rawJobs.length === 0) {
+        return { isError: true, content: [{ type: "text", text: "Provide at least one job in `jobs`." }] };
+      }
+      const jobs: HeadlessRefineJobInput[] = rawJobs.map((j) => {
+        const rawFrom = j.fromPass;
+        let fromPass: number | "latest" | "best" | undefined;
+        if (typeof rawFrom === "number") fromPass = rawFrom;
+        else if (typeof rawFrom === "string") {
+          const trimmed = rawFrom.trim().toLowerCase();
+          if (trimmed === "best" || trimmed === "latest") fromPass = trimmed;
+          else if (/^\d+$/.test(trimmed)) fromPass = Number(trimmed);
+        }
+        return {
+          assetId: String(j.assetId ?? ""),
+          refinePythonCode: String(j.refinePythonCode ?? ""),
+          fromPass,
+          blenderObjects: Array.isArray(j.blenderObjects) ? j.blenderObjects.map(String) : undefined,
+        };
+      });
+      const res = await headlessPool.runParallelRefineAndCritique({
+        jobs,
+        pipeline,
+        config,
+        maxConcurrency: typeof args.maxConcurrency === "number" ? args.maxConcurrency : undefined,
+      });
+      return jsonResult({
+        ok: res.failed === 0,
+        webViewerUrl: `http://${config.bridge.host}:${config.bridge.port}/ui`,
+        ...res,
+      });
+    },
+  });
+
+  server.registerTool({
+    name: "blender_parallel_bake_and_export",
+    description:
+      "MILESTONE 7 PARALLEL WORKERS: Enforces the 2-3x critique gate on every critical asset, opens each asset's best `.blend` snapshot concurrently in headless `blender --background` workers, optionally bakes Cycles PBR maps, exports `.glb`/`.fbx` to staging, archives 80+/100 models to `.envelope/library/`, and places all assets/placeholders into Roblox Studio at their declared anchors!",
+    inputSchema: {
+      type: "object",
+      required: ["jobs"],
+      properties: {
+        jobs: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["assetId"],
+            properties: {
+              assetId: { type: "string" },
+              bakePbr: { type: "boolean", description: "Bake Cycles PBR maps before exporting (default false)." },
+              bakeResolution: { type: "number", enum: [512, 1024] },
+              bakeSamples: { type: "number" },
+              repackUvs: { type: "boolean" },
+              format: { type: "string", enum: ["glb", "fbx"] },
+              anchorId: { type: "string" },
+            },
+          },
+        },
+        maxConcurrency: { type: "number" },
+      },
+    },
+    handler: async (args) => {
+      const jobs = (args.jobs as HeadlessExportJobInput[]) ?? [];
+      if (jobs.length === 0) {
+        return { isError: true, content: [{ type: "text", text: "Provide at least one job in `jobs`." }] };
+      }
+      const batch = await headlessPool.runParallelBakeAndExport({
+        jobs,
+        pipeline,
+        config,
+        maxConcurrency: typeof args.maxConcurrency === "number" ? args.maxConcurrency : undefined,
+      });
+
+      const layout = layoutManager.getLayout();
+      const defaultParent = layout ? `Workspace.${layout.worldName}` : "Workspace";
+      const studioPlacements: Record<string, unknown> = {};
+
+      if (studio.isStudioConnected()) {
+        for (const item of batch.results) {
+          if (!item.ok) continue;
+          const anchor = item.anchorId ? layoutManager.getAnchor(item.anchorId) : undefined;
+          const lastPass = item.asset.passes[item.asset.passes.length - 1];
+          const sizeStuds =
+            lastPass?.meshDiagnostics.dimensionsStuds ?? item.asset.targetStudSize ?? [4, 4, 4];
+          const position = anchor?.positionStuds ?? [0, 0, 0];
+          const rotationDeg = anchor?.rotationDeg ?? [0, 0, 0];
+          const articulationJson =
+            item.asset.articulatedSubParts && item.asset.articulatedSubParts.length > 0
+              ? JSON.stringify(item.asset.articulatedSubParts)
+              : undefined;
+
+          try {
+            if (item.importResult.mode === "open_cloud" && item.importResult.robloxAssetId) {
+              studioPlacements[item.asset.id] = await studio.sendCommand("insert_roblox_asset", {
+                assetId: item.importResult.robloxAssetId,
+                name: item.asset.name,
+                parentPath: defaultParent,
+                position,
+                rotationDeg,
+                anchorId: item.anchorId,
+                articulationJson,
+              });
+            } else {
+              studioPlacements[item.asset.id] = await studio.sendCommand("place_staging_placeholder", {
+                name: item.asset.name,
+                role: item.asset.role,
+                localFilePath: item.importResult.localFilePath,
+                sizeStuds,
+                parentPath: defaultParent,
+                position,
+                rotationDeg,
+                anchorId: item.anchorId,
+                articulationJson,
+              });
+            }
+          } catch (err) {
+            studioPlacements[item.asset.id] = {
+              warning: err instanceof Error ? err.message : String(err),
+            };
+          }
+        }
+      }
+
+      return jsonResult({
+        ok: batch.failed === 0,
+        completed: batch.completed,
+        failed: batch.failed,
+        concurrencyUsed: batch.concurrencyUsed,
+        results: batch.results.map((r) =>
+          r.ok
+            ? {
+                ok: true,
+                assetId: r.asset.id,
+                assetName: r.asset.name,
+                bakedPbr: r.bakedPbr,
+                exportedFilePath: r.importResult.localFilePath,
+                archivedLibraryId: r.libraryEntry?.id ?? null,
+                studioPlacement: studioPlacements[r.asset.id] ?? { skipped: true },
+                durationMs: r.durationMs,
+              }
+            : r,
+        ),
+      });
+    },
+  });
+
+  server.registerTool({
+    name: "search_asset_library",
+    description:
+      "Searches Envelope's local reusable 3D Asset Library (.envelope/library/<styleId>/) for previously built, approved (>=80/100) models matching the active Visual Style Vault so you can reuse proven props instantly via reuse_library_asset instead of remodeling common assets from scratch.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Keywords (e.g. 'bulkhead door', 'desk', 'crate', 'console')." },
+        styleId: {
+          type: "string",
+          description: "Defaults to the active place style so visual styles NEVER mix.",
+        },
+        role: { type: "string", enum: ["environment", "hero", "dressing"] },
+        minScore: { type: "number", description: "Minimum critique score filter (default 0)." },
+        limit: { type: "number", description: "Max results (default 15)." },
+      },
+    },
+    handler: async (args) => {
+      const styleId =
+        typeof args.styleId === "string" && args.styleId.trim()
+          ? args.styleId.trim()
+          : (await getLivePlaceInfo()).activeStyleId;
+      const matches = pipeline.library.search({
+        query: typeof args.query === "string" ? args.query : undefined,
+        styleId,
+        role:
+          args.role === "environment" || args.role === "hero" || args.role === "dressing"
+            ? (args.role as AssetRole)
+            : undefined,
+        minScore: typeof args.minScore === "number" ? args.minScore : undefined,
+        limit: typeof args.limit === "number" ? args.limit : undefined,
+      });
+      return jsonResult({
+        styleId,
+        count: matches.length,
+        assets: matches.map((m) => ({
+          id: m.id,
+          name: m.name,
+          role: m.role,
+          tier: m.tier,
+          score: m.score,
+          dimensionsStuds: m.dimensionsStuds,
+          triangleCount: m.triangleCount,
+          materialCount: m.materialCount,
+          tags: m.tags,
+          description: m.description,
+          hasBlendSource: Boolean(m.blendFilePath),
+          previewImagePath: m.previewImagePath ?? null,
+        })),
+      });
+    },
+  });
+
+  server.registerTool({
+    name: "reuse_library_asset",
+    description:
+      "Instantly reuses an approved model from search_asset_library: stages its .glb for the current game, marks it exported in AssetPipeline (skipping redundant Blender modeling/critique), and places/anchors it in Roblox Studio.",
+    inputSchema: {
+      type: "object",
+      required: ["libraryAssetId"],
+      properties: {
+        libraryAssetId: { type: "string", description: "Library entry ID or exact name from search_asset_library." },
+        targetName: {
+          type: "string",
+          description: "Optional name for this instance in the current game (e.g. 'OfficeDesk_North').",
+        },
+        anchorId: {
+          type: "string",
+          description: "Optional anchorId from declare_world_layout for automatic placement in Studio.",
+        },
+        role: { type: "string", enum: ["environment", "hero", "dressing"] },
+        parentPath: { type: "string" },
+        position: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 },
+        rotationDeg: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 },
+      },
+    },
+    handler: async (args) => {
+      const activeStyle = (await getLivePlaceInfo()).activeStyleId;
+      const entry = pipeline.library.getEntry(String(args.libraryAssetId ?? ""), activeStyle);
+      if (!entry) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: `Library asset "${args.libraryAssetId}" not found in style "${activeStyle}". Call search_asset_library first.`,
+            },
+          ],
+        };
+      }
+
+      const layout = layoutManager.getLayout();
+      const resolvedAnchorId =
+        typeof args.anchorId === "string" && args.anchorId.trim() ? args.anchorId.trim() : undefined;
+      const anchor = resolvedAnchorId ? layoutManager.getAnchor(resolvedAnchorId) : undefined;
+
+      const { asset, importResult } = await pipeline.reuseFromLibrary({
+        entry,
+        targetName: typeof args.targetName === "string" ? args.targetName : undefined,
+        anchorId: resolvedAnchorId,
+        role:
+          args.role === "environment" || args.role === "hero" || args.role === "dressing"
+            ? (args.role as AssetRole)
+            : undefined,
+        config,
+      });
+
+      const defaultParent = layout ? `Workspace.${layout.worldName}` : "Workspace";
+      const parentPath = typeof args.parentPath === "string" ? args.parentPath : defaultParent;
+      const position = Array.isArray(args.position)
+        ? args.position
+        : (anchor?.positionStuds ?? [0, 0, 0]);
+      const rotationDeg = Array.isArray(args.rotationDeg)
+        ? args.rotationDeg
+        : (anchor?.rotationDeg ?? [0, 0, 0]);
+      const articulationJson =
+        asset.articulatedSubParts && asset.articulatedSubParts.length > 0
+          ? JSON.stringify(asset.articulatedSubParts)
+          : undefined;
+
+      let studioPlacement: unknown = { skipped: true, reason: "Studio plugin not connected" };
+      if (studio.isStudioConnected()) {
+        try {
+          if (importResult.mode === "open_cloud" && importResult.robloxAssetId) {
+            studioPlacement = await studio.sendCommand("insert_roblox_asset", {
+              assetId: importResult.robloxAssetId,
+              name: asset.name,
+              parentPath,
+              position,
+              rotationDeg,
+              anchorId: resolvedAnchorId,
+              articulationJson,
+            });
+          } else {
+            studioPlacement = await studio.sendCommand("place_staging_placeholder", {
+              name: asset.name,
+              role: asset.role,
+              localFilePath: importResult.localFilePath,
+              sizeStuds: entry.dimensionsStuds,
+              parentPath,
+              position,
+              rotationDeg,
+              anchorId: resolvedAnchorId,
+              articulationJson,
+            });
+          }
+        } catch (err) {
+          studioPlacement = {
+            warning: err instanceof Error ? err.message : String(err),
+          };
+        }
+      }
+
+      return jsonResult({
+        ok: true,
+        reusedFromLibrary: entry.id,
+        assetId: asset.id,
+        assetName: asset.name,
+        anchorUsed: anchor?.id ?? null,
+        importResult,
+        studioPlacement,
+      });
+    },
+  });
+
+  server.registerTool({
     name: "blender_set_subpart_pivot",
     description:
       "Deterministically moves a Blender MESH object's mechanical origin/pivot (e.g. hinge edge, lever base, wheel center) without moving its visible geometry. Use on every articulated sub-part so doors, covers, levers, and dials rotate cleanly in Roblox.",
@@ -719,7 +1864,16 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
         subParts: {
           type: "array",
           description: "Optional explicit subParts array if validating before declare_assets.",
-          items: { type: "object" },
+          items: {
+            type: "object",
+            properties: {
+              objectName: { type: "string" },
+              motionType: { type: "string", enum: ["hinge", "spin", "slide", "press", "dial_needle"] },
+              axis: { type: "string", enum: ["X", "Y", "Z"] },
+              minRange: { type: "number" },
+              maxRange: { type: "number" },
+            },
+          },
         },
       },
     },
@@ -1012,6 +2166,7 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
         assetName: result.asset.name,
         status: result.asset.status,
         passNumber: result.pass.passNumber,
+        bestPassNumber: result.asset.bestPassNumber ?? result.pass.passNumber,
         minPassesRequired: result.asset.minPassesRequired,
         maxPassesAllowed: result.asset.maxPassesAllowed,
         score: result.pass.score,
@@ -1019,6 +2174,10 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
         summary: result.pass.summary,
         weakPoints: result.pass.weakPoints,
         meshDiagnostics: result.pass.meshDiagnostics,
+        blendSnapshotPath: result.pass.blendSnapshotPath ?? null,
+        regressedFromPass: result.pass.regressedFromPass ?? null,
+        regressionReason: result.pass.regressionReason ?? null,
+        autoRolledBackToPass: result.pass.autoRolledBackToPass ?? null,
         webViewerUrl: `http://${config.bridge.host}:${config.bridge.port}/ui`,
         nextAction: result.nextAction,
       });
@@ -1059,7 +2218,7 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
     handler: async (args) => {
       const assetId = String(args.assetId ?? "");
       const format = args.format === "fbx" ? "fbx" : "glb";
-      const { asset, importResult } = await pipeline.exportToRoblox({
+      const { asset, importResult, libraryEntry } = await pipeline.exportToRoblox({
         assetId,
         format,
         blender,
@@ -1127,6 +2286,7 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
         assetId: asset.id,
         assetName: asset.name,
         anchorUsed: anchor?.id ?? null,
+        archivedLibraryId: libraryEntry?.id ?? null,
         importResult,
         studioPlacement,
       });
@@ -1223,7 +2383,7 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
   server.registerTool({
     name: "studio_write_script",
     description:
-      "Writes or creates a Luau Script/LocalScript/ModuleScript in Roblox Studio (wrapped in ChangeHistoryService Undo). Always read existing scripts first and use --!strict.",
+      "Writes or creates a Luau Script/LocalScript/ModuleScript in Roblox Studio (wrapped in ChangeHistoryService Undo). Runs a fast pre-write static Luau syntax guard (catches unclosed blocks/brackets/strings, shell 'fi', Python 'elif', C/JS '!=', '&&', '||') BEFORE touching Studio. Always read existing scripts first and use --!strict.",
     inputSchema: {
       type: "object",
       required: ["path", "source"],
@@ -1235,9 +2395,46 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
           description: "Used if creating a new script at this path.",
         },
         source: { type: "string" },
+        skipSyntaxCheck: {
+          type: "boolean",
+          description: "Optional escape hatch (normally false) to bypass the static Luau syntax guard.",
+        },
       },
     },
-    handler: async (args) => jsonResult(await studio.sendCommand("write_script", args)),
+    handler: async (args) => {
+      const source = String(args.source ?? "");
+      if (!args.skipSyntaxCheck) {
+        const validation = validateLuauSyntax(source);
+        if (!validation.ok) {
+          return {
+            isError: true,
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify(
+                  {
+                    rejected: true,
+                    reason:
+                      "PRE-WRITE LUAU SYNTAX GUARD BLOCKED WRITE: Fix these Luau syntax errors before writing to Roblox Studio.",
+                    path: args.path,
+                    issues: validation.issues,
+                  },
+                  null,
+                  2,
+                ),
+              },
+            ],
+          };
+        }
+      }
+      return jsonResult(
+        await studio.sendCommand("write_script", {
+          path: args.path,
+          className: args.className,
+          source,
+        }),
+      );
+    },
   });
 
   server.registerTool({
@@ -1402,6 +2599,37 @@ export function createEnvelopeMcpServer(deps: EnvelopeMcpDeps): McpStdioServer {
       description: note.summary,
       mimeType: "text/markdown",
       read: async () => vault.readAtomicNote(note.id).content,
+    });
+  }
+
+  // Annotate read-only vs local mutating tools so ChatGPT Developer Mode & MCP clients
+  // skip unnecessary confirmation prompts on read-only queries.
+  const READ_ONLY_TOOLS = new Set([
+    "list_style_vaults",
+    "get_active_style_vault",
+    "get_style_references",
+    "search_atomic_notes",
+    "read_atomic_note",
+    "get_game_plan_status",
+    "get_next_phase_brief",
+    "get_world_layout",
+    "list_tracked_assets",
+    "blender_get_scene_info",
+    "blender_validate_articulation",
+    "search_asset_library",
+    "studio_get_snapshot",
+    "studio_search_instances",
+    "studio_read_script",
+    "studio_get_output_logs",
+    "studio_audit_map",
+    "studio_verify_game_integrity",
+    "get_pending_studio_prompt",
+  ]);
+  for (const tool of server.getToolDefinitions()) {
+    server.setToolAnnotations(tool.name, {
+      readOnlyHint: READ_ONLY_TOOLS.has(tool.name),
+      destructiveHint: tool.name === "studio_delete_instance" || tool.name === "blender_reset_workspace",
+      openWorldHint: false,
     });
   }
 

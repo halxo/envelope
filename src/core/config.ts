@@ -11,12 +11,13 @@ export function createDefaultConfig(): EnvelopeConfig {
     bridge: {
       host: "127.0.0.1",
       port: 44812,
+      mcpAuthToken: "",
     },
     gemini: {
       apiKeyEnv: "GEMINI_API_KEY",
       apiKey: "",
       promptRefinerModel: "gemini-3.5-flash-lite",
-      visualCriticModel: "gemini-2.5-flash",
+      visualCriticModel: "gemini-3.5-flash-lite",
       maxRetries: 3,
     },
     runner: {
@@ -106,6 +107,9 @@ export function loadConfig(configPath: string = DEFAULT_CONFIG_PATH): EnvelopeCo
   if (process.env.ENVELOPE_BLENDER_PORT) {
     merged.blender.port = Number(process.env.ENVELOPE_BLENDER_PORT);
   }
+  if (process.env.ENVELOPE_MCP_TOKEN) {
+    merged.bridge.mcpAuthToken = process.env.ENVELOPE_MCP_TOKEN.trim();
+  }
 
   return merged;
 }
@@ -143,6 +147,10 @@ export function resolveOpenCloudApiKey(config: EnvelopeConfig): string {
   );
 }
 
+export function resolveMcpAuthToken(config: EnvelopeConfig): string {
+  return (config.bridge.mcpAuthToken ?? "").trim() || (process.env.ENVELOPE_MCP_TOKEN ?? "").trim();
+}
+
 export function resolveVaultDir(config: EnvelopeConfig): string {
   return path.isAbsolute(config.vault.rootDir)
     ? config.vault.rootDir
@@ -161,6 +169,11 @@ export function resolveStagingDir(config: EnvelopeConfig): string {
 export function redactConfig(config: EnvelopeConfig): Record<string, unknown> {
   return {
     ...config,
+    bridge: {
+      ...config.bridge,
+      mcpAuthToken: config.bridge.mcpAuthToken ? "***configured***" : "",
+      hasMcpAuthToken: resolveMcpAuthToken(config).length > 0,
+    },
     gemini: {
       ...config.gemini,
       apiKey: config.gemini.apiKey ? "***configured***" : "",

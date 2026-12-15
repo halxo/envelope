@@ -5,6 +5,8 @@ local InsertService = game:GetService("InsertService")
 local Lighting = game:GetService("Lighting")
 
 local SnapshotCollector = require(script.Parent:WaitForChild("SnapshotCollector"))
+local WorldMapCommands = require(script.Parent:WaitForChild("WorldMapCommands"))
+local IntegrityVerifier = require(script.Parent:WaitForChild("IntegrityVerifier"))
 
 local StudioCommands = {}
 
@@ -777,7 +779,14 @@ function StudioCommands.execute(
 			for _, desc in ipairs(workspace:GetDescendants()) do
 				if desc:IsA("BasePart") then
 					local attrName = desc:GetAttribute("EnvelopeAssetName")
-					if (typeof(attrName) == "string" and #attrName > 0) or string.sub(desc.Name, -18) == "_ImportPlaceholder" then
+					local isSwapped = desc:GetAttribute("EnvelopeAutoSwapped") == true
+					if
+						not isSwapped
+						and (
+							(typeof(attrName) == "string" and #attrName > 0 and string.sub(desc.Name, -18) == "_ImportPlaceholder")
+							or string.sub(desc.Name, -18) == "_ImportPlaceholder"
+						)
+					then
 						table.insert(placeholders, desc)
 					end
 				end
@@ -797,22 +806,30 @@ function StudioCommands.execute(
 				placeholderSet[ph] = true
 			end
 
-			-- 2. Index candidate imported Models / MeshParts in Workspace (skipping placeholders & already-swapped items)
-			local candidatesByKey: { [string]: { PVInstance } } = {}
+			-- 2. Index candidate imported Models / MeshParts in Workspace AND reusable already-swapped templates
+			local rawCandidatesByKey: { [string]: { PVInstance } } = {}
+			local templateByKey: { [string]: PVInstance } = {}
+
 			local function indexCandidate(inst: Instance)
 				if placeholderSet[inst] then
 					return
 				end
-				if inst:GetAttribute("EnvelopeAutoSwapped") == true then
-					return
-				end
 				if inst:IsA("Model") or inst:IsA("MeshPart") then
-					local key = normalizeName(inst.Name)
-					if #key > 0 then
-						if not candidatesByKey[key] then
-							candidatesByKey[key] = {}
+					local rawAttr = inst:GetAttribute("EnvelopeAssetName")
+					local sourceName = if typeof(rawAttr) == "string" and #rawAttr > 0 then rawAttr else inst.Name
+					local key = normalizeName(sourceName)
+					if #key == 0 then
+						return
+					end
+					if inst:GetAttribute("EnvelopeAutoSwapped") == true then
+						if not templateByKey[key] then
+							templateByKey[key] = inst :: PVInstance
 						end
-						table.insert(candidatesByKey[key], inst :: PVInstance)
+					else
+						if not rawCandidatesByKey[key] then
+							rawCandidatesByKey[key] = {}
+						end
+						table.insert(rawCandidatesByKey[key], inst :: PVInstance)
 					end
 				end
 			end
@@ -822,11 +839,16 @@ function StudioCommands.execute(
 				if child:IsA("Folder") and child.Name ~= "WorldAnchors" then
 					for _, sub in ipairs(child:GetChildren()) do
 						indexCandidate(sub)
+						if sub:IsA("Folder") then
+							for _, leaf in ipairs(sub:GetChildren()) do
+								indexCandidate(leaf)
+							end
+						end
 					end
 				end
 			end
 
-			local usedCandidates: { [Instance]: boolean } = {}
+			local usedRawCandidates: { [Instance]: boolean } = {}
 			local swapped: { any } = {}
 			local pending: { any } = {}
 
@@ -835,17 +857,35 @@ function StudioCommands.execute(
 				local assetName = if typeof(rawAssetName) == "string" and #rawAssetName > 0
 					then rawAssetName
 					else string.gsub(ph.Name, "_ImportPlaceholder$", "")
+				local customInstName = ph:GetAttribute("EnvelopeInstanceName")
+				local finalName = if typeof(customInstName) == "string" and #customInstName > 0
+					then customInstName
+					else assetName
+				local instScale = tonumber(ph:GetAttribute("EnvelopeInstanceScale")) or 1
 				local key = normalizeName(assetName)
-				local matches = candidatesByKey[key]
+				local matches = rawCandidatesByKey[key]
 
 				local chosen: PVInstance? = nil
+				local wasCloned = false
+
+				-- Prefer an unused raw imported mesh first
 				if matches then
 					for _, cand in ipairs(matches) do
-						if not usedCandidates[cand] and not cand:IsDescendantOf(ph) then
+						if not usedRawCandidates[cand] and not cand:IsDescendantOf(ph) then
 							chosen = cand
+							usedRawCandidates[cand] = true
+							if not templateByKey[key] then
+								templateByKey[key] = cand
+							end
 							break
 						end
 					end
+				end
+
+				-- 1-to-Many Modular Kit Instancing: clone template for remaining copies!
+				if not chosen and templateByKey[key] then
+					chosen = templateByKey[key]:Clone() :: PVInstance
+					wasCloned = true
 				end
 
 				if not chosen then
@@ -855,10 +895,8 @@ function StudioCommands.execute(
 						stagedFile = ph:GetAttribute("EnvelopeStagedFile"),
 					})
 				else
-					usedCandidates[chosen] = true
 					local targetParent = ph.Parent or workspace
 
-					-- Anchor all MeshParts/BaseParts inside imported model so nothing collapses on Play
 					local function stabilizePart(bp: BasePart)
 						bp.Anchored = true
 					end
@@ -869,6 +907,18 @@ function StudioCommands.execute(
 							if d:IsA("BasePart") then
 								stabilizePart(d)
 							end
+						end
+					end
+
+					-- Apply per-instance scale factor before floor-flush alignment
+					if math.abs(instScale - 1) >= 0.001 then
+						local clampedScale = math.clamp(instScale, 0.1, 10)
+						if chosen:IsA("Model") then
+							pcall(function()
+								chosen:ScaleTo(chosen:GetScale() * clampedScale)
+							end)
+						elseif chosen:IsA("BasePart") then
+							chosen.Size *= clampedScale
 						end
 					end
 
@@ -884,7 +934,7 @@ function StudioCommands.execute(
 						chosen.CFrame = targetBottomCf * CFrame.new(0, chosen.Size.Y * 0.5, 0)
 					end
 
-					chosen.Name = assetName
+					chosen.Name = finalName
 					chosen.Parent = targetParent
 
 					-- Transfer all Envelope metadata attributes
@@ -893,6 +943,7 @@ function StudioCommands.execute(
 							chosen:SetAttribute(attrKey, attrVal)
 						end)
 					end
+					chosen:SetAttribute("EnvelopeAssetName", assetName)
 					chosen:SetAttribute("EnvelopeAutoSwapped", true)
 
 					-- Preserve any VFX Attachments / Lights / ProximityPrompts attached to the placeholder
@@ -912,6 +963,8 @@ function StudioCommands.execute(
 
 					table.insert(swapped, {
 						assetName = assetName,
+						instanceName = finalName,
+						clonedFromTemplate = wasCloned,
 						newPath = SnapshotCollector.getInstancePath(chosen),
 						replacedPlaceholder = oldPath,
 						anchorId = chosen:GetAttribute("EnvelopeAnchorId"),
@@ -926,6 +979,32 @@ function StudioCommands.execute(
 				pendingPlaceholders = pending,
 			}
 		end)
+
+	elseif cmdType == "generate_terrain" then
+		return withUndoRecording("GenerateTerrain", function()
+			return WorldMapCommands.generateTerrain(payload)
+		end)
+
+	elseif cmdType == "build_paths" then
+		return withUndoRecording("BuildMapPaths", function()
+			return WorldMapCommands.buildPaths(payload, ensureParentPath)
+		end)
+
+	elseif cmdType == "place_asset_instances" then
+		return withUndoRecording("PlaceAssetInstances", function()
+			return WorldMapCommands.placeAssetInstances(payload, ensureParentPath)
+		end)
+
+	elseif cmdType == "scatter_zone" then
+		return withUndoRecording("ScatterZone", function()
+			return WorldMapCommands.scatterZone(payload, ensureParentPath)
+		end)
+
+	elseif cmdType == "audit_map" then
+		return WorldMapCommands.auditMap(payload)
+
+	elseif cmdType == "verify_game_integrity" then
+		return IntegrityVerifier.verify(payload)
 
 	elseif cmdType == "run_luau" then
 		local code = tostring(payload.code or "")

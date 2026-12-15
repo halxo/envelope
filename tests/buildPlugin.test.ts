@@ -13,7 +13,7 @@ test("buildRobloxPluginRbxmx compiles modular Luau plugin into valid drop-in .rb
 
     assert.ok(fs.existsSync(outFile));
     assert.ok(result.bytes > 10_000, "Bundled plugin XML should contain full Luau sources");
-    assert.equal(result.moduleCount, 9, "Expected 4 core ModuleScripts + 5 ui ModuleScripts");
+    assert.equal(result.moduleCount, 11, "Expected 6 core ModuleScripts + 5 ui ModuleScripts");
 
     const xml = fs.readFileSync(outFile, "utf8");
     assert.ok(xml.startsWith("<roblox "));
@@ -24,6 +24,8 @@ test("buildRobloxPluginRbxmx compiles modular Luau plugin into valid drop-in .rb
     assert.ok(xml.includes(`<string name="Name">VaultTab</string>`));
     assert.ok(xml.includes(`<string name="Name">SettingsTab</string>`));
     assert.ok(xml.includes(`<string name="Name">StudioCommands</string>`));
+    assert.ok(xml.includes(`<string name="Name">WorldMapCommands</string>`));
+    assert.ok(xml.includes(`<string name="Name">IntegrityVerifier</string>`));
     assert.ok(xml.includes(`<string name="Name">SnapshotCollector</string>`));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

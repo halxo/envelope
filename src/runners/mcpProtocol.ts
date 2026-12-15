@@ -19,10 +19,18 @@ export interface McpToolResult {
   isError?: boolean;
 }
 
+export interface McpToolAnnotations {
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
+  openWorldHint?: boolean;
+}
+
 export interface McpToolDefinition {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  annotations?: McpToolAnnotations;
   handler: (args: Record<string, unknown>) => Promise<McpToolResult>;
 }
 
@@ -34,14 +42,14 @@ export interface McpResourceDefinition {
   read: () => Promise<string>;
 }
 
-interface JsonRpcRequest {
+export interface JsonRpcRequest {
   jsonrpc: "2.0";
   id?: string | number | null;
   method: string;
   params?: Record<string, unknown>;
 }
 
-interface JsonRpcResponse {
+export interface JsonRpcResponse {
   jsonrpc: "2.0";
   id: string | number | null;
   result?: unknown;
@@ -65,6 +73,13 @@ export class McpStdioServer {
 
   registerTool(tool: McpToolDefinition): void {
     this.tools.set(tool.name, tool);
+  }
+
+  setToolAnnotations(name: string, annotations: McpToolAnnotations): void {
+    const existing = this.tools.get(name);
+    if (existing) {
+      existing.annotations = { ...(existing.annotations ?? {}), ...annotations };
+    }
   }
 
   registerResource(resource: McpResourceDefinition): void {
@@ -138,6 +153,7 @@ export class McpStdioServer {
             name: t.name,
             description: t.description,
             inputSchema: t.inputSchema,
+            ...(t.annotations ? { annotations: t.annotations } : {}),
           }));
           return { jsonrpc: "2.0", id: req.id ?? null, result: { tools: list } };
         }

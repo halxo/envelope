@@ -1,13 +1,14 @@
 {
   "bridge": {
     "host": "127.0.0.1",
-    "port": 44812
+    "port": 44812,
+    "mcpAuthToken": ""
   },
   "gemini": {
     "apiKeyEnv": "GEMINI_API_KEY",
     "apiKey": "",
     "promptRefinerModel": "gemini-3.5-flash-lite",
-    "visualCriticModel": "gemini-2.5-flash",
+    "visualCriticModel": "gemini-3.5-flash-lite",
     "maxRetries": 3
   },
   "runner": {

@@ -65,6 +65,7 @@ test("GameDirector enforces phase gates, persists across restarts, and builds co
         title: "RBMK Control Room",
         originalPrompt: "build a nuclear reactor game",
         refinedBlueprint: "# Blueprint\nBuild the RBMK control bunker and consoles.",
+        buildOrder: "art-first",
       },
       "medium-realism",
       "12345",

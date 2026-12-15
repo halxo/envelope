@@ -3,9 +3,11 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import type { AssetPipeline } from "../blender/assetPipeline.ts";
+import { HeadlessBlenderPool } from "../blender/headlessWorkerPool.ts";
 import {
   redactConfig,
   resolveGeminiApiKey,
+  resolveMcpAuthToken,
   resolveOpenCloudApiKey,
   resolveStagingDir,
   resolveVaultDir,
@@ -24,6 +26,8 @@ import type {
 import { GeminiClient } from "../gemini/client.ts";
 import type { PromptRefiner } from "../gemini/promptRefiner.ts";
 import { SceneCritic } from "../gemini/sceneCritic.ts";
+import { McpHttpTransport } from "../runners/mcpHttpTransport.ts";
+import type { McpStdioServer } from "../runners/mcpProtocol.ts";
 import type { RunnerManager } from "../runners/runnerManager.ts";
 import type { VaultManager } from "../vault/vaultManager.ts";
 import { tryHandlePreviewRoute } from "../web/previewServer.ts";
@@ -65,6 +69,7 @@ export class StudioBridgeServer implements StudioCommandDispatcher {
   private readonly gameDirector: GameDirector;
   private readonly runners: RunnerManager;
   private readonly sessions: SessionStore;
+  private readonly mcpHttp = new McpHttpTransport();
 
   private lastHeartbeatAt = 0;
   private activePlaceId = "local-unsaved";
@@ -194,7 +199,12 @@ export class StudioBridgeServer implements StudioCommandDispatcher {
     return { host, port: actualPort };
   }
 
+  attachMcpServer(mcpServer: McpStdioServer): void {
+    this.mcpHttp.attachServer(mcpServer);
+  }
+
   async stop(): Promise<void> {
+    this.mcpHttp.closeAllStreams();
     for (const waiter of this.pollWaiters) {
       waiter([]);
     }
@@ -212,6 +222,13 @@ export class StudioBridgeServer implements StudioCommandDispatcher {
   private async handleHttp(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const parsedUrl = new URL(req.url ?? "/", `http://${req.headers.host ?? "127.0.0.1"}`);
     const pathname = parsedUrl.pathname;
+
+    // MCP Streamable HTTP endpoint for ChatGPT (Developer Mode / Connectors / Desktop),
+    // OpenAI Codex CLI, OpenAI Responses API, and remote MCP clients
+    if (pathname === "/mcp" || pathname === "/mcp/") {
+      await this.mcpHttp.handleHttp(req, res, this.config, () => readRawBody(req));
+      return;
+    }
 
     // Local CORS headers for web preview UI
     res.setHeader("Access-Control-Allow-Origin", "*");
@@ -611,6 +628,83 @@ export class StudioBridgeServer implements StudioCommandDispatcher {
         return;
       }
 
+      if (req.method === "POST" && pathname === "/api/studio/audit-map") {
+        const layout = this.layoutManager.getLayout();
+        const result = await this.sendCommand(
+          "audit_map",
+          {
+            worldName: layout?.worldName ?? "GameWorld",
+            rooms: layout?.rooms ?? [],
+          },
+          20_000,
+        );
+        sendJson(res, 200, { ok: true, result });
+        return;
+      }
+
+      if (req.method === "POST" && pathname === "/api/studio/verify-integrity") {
+        const layout = this.layoutManager.getLayout();
+        const result = await this.sendCommand(
+          "verify_game_integrity",
+          {
+            worldName: layout?.worldName ?? "GameWorld",
+            rooms: layout?.rooms ?? [],
+          },
+          30_000,
+        );
+        sendJson(res, 200, { ok: true, result });
+        return;
+      }
+
+      // --- Reusable Local Asset Library & Parallel Headless Blender Workers (Milestones 6 & 7) ---
+      if (req.method === "GET" && pathname === "/api/library") {
+        const styleId = parsedUrl.searchParams.get("styleId") || undefined;
+        const query = parsedUrl.searchParams.get("query") || undefined;
+        const entries = styleId || query
+          ? this.pipeline.library.search({ styleId, query, limit: 50 })
+          : this.pipeline.library.listAll();
+        sendJson(res, 200, { count: entries.length, entries });
+        return;
+      }
+
+      if (req.method === "GET" && pathname.startsWith("/api/library/") && pathname.endsWith("/preview")) {
+        const entryId = decodeURIComponent(
+          pathname.slice("/api/library/".length, -"/preview".length),
+        );
+        const entry = this.pipeline.library.getEntry(entryId);
+        if (!entry?.previewImagePath || !fs.existsSync(entry.previewImagePath)) {
+          res.writeHead(404, { "Content-Type": "text/plain" });
+          res.end("Library preview not found");
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-cache" });
+        fs.createReadStream(entry.previewImagePath).pipe(res);
+        return;
+      }
+
+      if (req.method === "GET" && pathname === "/api/parallel/jobs") {
+        const pool = new HeadlessBlenderPool();
+        sendJson(res, 200, {
+          blenderBin: pool.getBlenderBinary(),
+          jobs: pool.listJobs(),
+        });
+        return;
+      }
+
+      if (req.method === "GET" && pathname === "/api/mcp/info") {
+        const mcpSrv = this.mcpHttp.getServer();
+        const localUrl = `http://${this.config.bridge.host}:${this.config.bridge.port}/mcp`;
+        sendJson(res, 200, {
+          attached: Boolean(mcpSrv),
+          endpoint: localUrl,
+          transport: "streamable-http",
+          authRequired: resolveMcpAuthToken(this.config).length > 0,
+          toolCount: mcpSrv ? mcpSrv.getToolDefinitions().length : 0,
+          chatgptTunnelCmd: `cloudflared tunnel --url http://${this.config.bridge.host}:${this.config.bridge.port}`,
+        });
+        return;
+      }
+
       // --- Multi-Phase Game Director (Milestone 3) ---
       if (req.method === "GET" && pathname === "/api/director/plan") {
         const state = {
@@ -845,17 +939,27 @@ function sendJson(res: http.ServerResponse, status: number, data: unknown): void
   res.end(JSON.stringify(data));
 }
 
-async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+async function readRawBody(req: http.IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   }
-  const raw = Buffer.concat(chunks).toString("utf8").trim();
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  const raw = (await readRawBody(req)).trim();
   if (!raw) return {};
   return JSON.parse(raw) as Record<string, unknown>;
 }
 
 function applySafeConfigPatch(target: EnvelopeConfig, patch: Record<string, unknown>): void {
+  if (patch.bridge && typeof patch.bridge === "object") {
+    const br = patch.bridge as Record<string, unknown>;
+    if (typeof br.mcpAuthToken === "string" && br.mcpAuthToken !== "***configured***") {
+      target.bridge.mcpAuthToken = br.mcpAuthToken.trim();
+    }
+  }
   if (patch.gemini && typeof patch.gemini === "object") {
     const g = patch.gemini as Record<string, unknown>;
     if (typeof g.apiKey === "string" && g.apiKey && g.apiKey !== "***configured***") {

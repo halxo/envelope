@@ -75,6 +75,7 @@ export class ScenePipeline {
     layout: SpatialLayoutGraph;
     blender: BlenderExecutor;
     config: EnvelopeConfig;
+    zoneId?: string;
     ceilingHideNames?: string[];
   }): Promise<{ pass: SceneCritiquePassRecord; nextAction: string }> {
     this.load();
@@ -85,10 +86,23 @@ export class ScenePipeline {
     const passDir = path.join(this.rendersRoot, layout.id, `pass-${passNumber}`);
     fs.mkdirSync(passDir, { recursive: true });
 
+    // If critiquing a specific zone of a multi-zone map, focus cameras on that zone's eye viewpoint
+    let spawnStuds = layout.spawnPoint.positionStuds;
+    let lookAtStuds = layout.spawnPoint.lookAtStuds;
+    if (params.zoneId && params.zoneId !== layout.spawnPoint.roomId) {
+      const zone = layout.rooms.find((r) => r.id === params.zoneId);
+      if (zone) {
+        const [cx, cy, cz] = zone.centerStuds;
+        const [, rd] = zone.sizeStuds;
+        spawnStuds = [cx, cy, cz + Math.max(4, rd * 0.35)];
+        lookAtStuds = [cx, cy + 4, cz - Math.max(4, rd * 0.25)];
+      }
+    }
+
     const script = buildSceneRenderRigScript({
       outputDir: passDir,
-      spawnMeters: robloxStudsToBlenderMeters(layout.spawnPoint.positionStuds),
-      lookAtMeters: robloxStudsToBlenderMeters(layout.spawnPoint.lookAtStuds),
+      spawnMeters: robloxStudsToBlenderMeters(spawnStuds),
+      lookAtMeters: robloxStudsToBlenderMeters(lookAtStuds),
       renderEngine: config.blender.renderEngine,
       resolution: config.blender.renderResolution,
       ceilingHideNames: params.ceilingHideNames,

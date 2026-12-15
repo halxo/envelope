@@ -16,10 +16,14 @@ export function buildRenderAndAuditScript(params: {
   outputDir: string;
   renderEngine: string;
   resolution: number;
+  saveBlendPath?: string;
 }): string {
   const safeOutDir = JSON.stringify(path.resolve(params.outputDir));
   const safeObjectNames = JSON.stringify(params.objectNames);
   const safeEngine = JSON.stringify(params.renderEngine);
+  const safeBlendPath = params.saveBlendPath
+    ? JSON.stringify(path.resolve(params.saveBlendPath))
+    : "None";
   const res = Math.max(384, Math.min(1536, params.resolution));
 
   return `
@@ -33,6 +37,7 @@ from mathutils import Vector
 OUT_DIR = ${safeOutDir}
 TARGET_NAMES = ${safeObjectNames}
 PREFERRED_ENGINE = ${safeEngine}
+SAVE_BLEND_PATH = ${safeBlendPath}
 RESOLUTION = ${res}
 STUD_TO_METER = 0.28
 
@@ -131,6 +136,17 @@ if abs(min_co.z) > 0.05:
 for obj in targets:
     if any(abs(s - 1.0) > 1e-3 for s in obj.scale):
         warnings.append(f"Unapplied scale on '{obj.name}': {[round(s, 3) for s in obj.scale]}")
+
+# 1.5 Optional per-pass .blend snapshot (saved BEFORE any temporary render-rig overrides)
+blend_snapshot_saved = None
+if SAVE_BLEND_PATH:
+    os.makedirs(os.path.dirname(SAVE_BLEND_PATH), exist_ok=True)
+    try:
+        bpy.ops.file.pack_all()
+    except Exception:
+        pass
+    bpy.ops.wm.save_as_mainfile(filepath=SAVE_BLEND_PATH, copy=True)
+    blend_snapshot_saved = SAVE_BLEND_PATH
 
 # 2. Save original scene state so render rig is non-destructive
 orig_camera = scene.camera
@@ -354,6 +370,7 @@ result = {
         "warnings": warnings,
     },
     "renders": rendered_files,
+    "blendSnapshotPath": blend_snapshot_saved,
 }
 
 print("${ENVELOPE_JSON_START}")
@@ -432,6 +449,86 @@ else:
 
 print("${ENVELOPE_JSON_START}")
 print(json.dumps({"exportPath": EXPORT_PATH, "objects": [o.name for o in targets], "bytes": os.path.getsize(EXPORT_PATH)}))
+print("${ENVELOPE_JSON_END}")
+`.trim();
+}
+
+export function buildLoadBlendSnapshotScript(blendPath: string): string {
+  const safeBlend = JSON.stringify(path.resolve(blendPath));
+  return `
+import bpy
+import json
+import os
+
+BLEND_PATH = ${safeBlend}
+if not os.path.exists(BLEND_PATH):
+    raise FileNotFoundError(f"Blend snapshot not found: {BLEND_PATH}")
+
+bpy.ops.wm.open_mainfile(filepath=BLEND_PATH)
+meshes = [o.name for o in bpy.context.scene.objects if o.type == 'MESH' and not o.name.startswith('__Envelope')]
+
+print("${ENVELOPE_JSON_START}")
+print(json.dumps({"loadedBlendPath": BLEND_PATH, "meshObjects": meshes}))
+print("${ENVELOPE_JSON_END}")
+`.trim();
+}
+
+export function buildResetWorkspaceScript(params?: {
+  saveBeforeClearPath?: string;
+}): string {
+  const safeSave = params?.saveBeforeClearPath
+    ? JSON.stringify(path.resolve(params.saveBeforeClearPath))
+    : "None";
+  return `
+import bpy
+import json
+import os
+
+SAVE_BEFORE = ${safeSave}
+saved_path = None
+if SAVE_BEFORE:
+    os.makedirs(os.path.dirname(SAVE_BEFORE), exist_ok=True)
+    try:
+        bpy.ops.file.pack_all()
+    except Exception:
+        pass
+    bpy.ops.wm.save_as_mainfile(filepath=SAVE_BEFORE, copy=True)
+    saved_path = SAVE_BEFORE
+
+if bpy.context.object and bpy.context.object.mode != 'OBJECT':
+    try:
+        bpy.ops.object.mode_set(mode='OBJECT')
+    except Exception:
+        pass
+
+removed = []
+for obj in list(bpy.data.objects):
+    removed.append(obj.name)
+    bpy.data.objects.remove(obj, do_unlink=True)
+
+for collection_attr in ("meshes", "materials", "images", "cameras", "lights", "curves", "armatures"):
+    col = getattr(bpy.data, collection_attr, None)
+    if col is None:
+        continue
+    for item in list(col):
+        if item.users == 0:
+            try:
+                col.remove(item)
+            except Exception:
+                pass
+
+try:
+    bpy.data.orphans_purge(do_local_ids=True, do_linked_ids=True, do_recursive=True)
+except Exception:
+    pass
+
+print("${ENVELOPE_JSON_START}")
+print(json.dumps({
+    "savedBeforeClearPath": saved_path,
+    "clearedCount": len(removed),
+    "clearedObjects": removed[:50],
+    "remainingObjects": [o.name for o in bpy.data.objects],
+}))
 print("${ENVELOPE_JSON_END}")
 `.trim();
 }

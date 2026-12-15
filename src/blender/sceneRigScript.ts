@@ -327,3 +327,111 @@ print(json.dumps(result))
 print("${ENVELOPE_JSON_END}")
 `.trim();
 }
+
+export interface ZoneBlendPlacement {
+  assetName: string;
+  anchorId: string;
+  blendPath: string;
+  positionMeters: [number, number, number];
+  rotationDeg: [number, number, number];
+}
+
+/**
+ * Generates a Blender Python script that resets the scene and appends each built asset's
+ * saved `.blend` snapshot at its exact right-handed Blender meter coordinates & rotation
+ * for per-zone (or full-map) whole-scene visual critique!
+ */
+export function buildAssembleZoneSceneScript(params: {
+  zoneName: string;
+  placements: ZoneBlendPlacement[];
+}): string {
+  const safeZoneName = JSON.stringify(params.zoneName);
+  const safePlacements = JSON.stringify(
+    params.placements.map((p) => ({
+      ...p,
+      blendPath: path.resolve(p.blendPath),
+    })),
+  );
+
+  return `
+import bpy
+import json
+import math
+import os
+from mathutils import Euler, Vector
+
+ZONE_NAME = ${safeZoneName}
+PLACEMENTS = ${safePlacements}
+
+# Clear current workspace cleanly before assembling zone
+if bpy.context.object and bpy.context.object.mode != 'OBJECT':
+    try:
+        bpy.ops.object.mode_set(mode='OBJECT')
+    except Exception:
+        pass
+
+for obj in list(bpy.data.objects):
+    bpy.data.objects.remove(obj, do_unlink=True)
+try:
+    bpy.data.orphans_purge(do_local_ids=True, do_linked_ids=True, do_recursive=True)
+except Exception:
+    pass
+
+scene = bpy.context.scene
+assembled = []
+skipped = []
+
+for item in PLACEMENTS:
+    bpath = item["blendPath"]
+    if not os.path.exists(bpath):
+        skipped.append({"assetName": item["assetName"], "reason": f"Missing blend file: {bpath}"})
+        continue
+
+    before_objs = set(bpy.data.objects)
+    with bpy.data.libraries.load(bpath, link=False) as (data_from, data_to):
+        data_to.objects = [n for n in data_from.objects if not n.startswith("__Envelope")]
+
+    imported_meshes = []
+    for obj in data_to.objects:
+        if obj is None or obj.type != 'MESH':
+            if obj is not None and obj not in before_objs:
+                bpy.data.objects.remove(obj, do_unlink=True)
+            continue
+        scene.collection.objects.link(obj)
+        imported_meshes.append(obj)
+
+    if not imported_meshes:
+        skipped.append({"assetName": item["assetName"], "reason": "No MESH objects in blend snapshot"})
+        continue
+
+    # Group appended meshes under a positioned Empty matching right-handed Blender coordinates
+    # Roblox rotationDeg [rx, ry, rz] maps Y-up yaw (ry) -> Blender Z-up yaw (ry)
+    rx, ry, rz = item.get("rotationDeg", [0, 0, 0])
+    pos = item.get("positionMeters", [0, 0, 0])
+
+    anchor_empty = bpy.data.objects.new(f"ZoneAnchor_{item['anchorId']}_{item['assetName']}", None)
+    anchor_empty.location = Vector((pos[0], pos[1], pos[2]))
+    anchor_empty.rotation_euler = Euler((math.radians(rx), math.radians(-rz), math.radians(ry)), 'XYZ')
+    scene.collection.objects.link(anchor_empty)
+
+    for mobj in imported_meshes:
+        mobj.parent = anchor_empty
+
+    assembled.append({
+        "assetName": item["assetName"],
+        "anchorId": item["anchorId"],
+        "meshCount": len(imported_meshes),
+        "positionMeters": pos,
+    })
+
+print("${ENVELOPE_JSON_START}")
+print(json.dumps({
+    "zoneName": ZONE_NAME,
+    "assembledCount": len(assembled),
+    "skippedCount": len(skipped),
+    "assembled": assembled,
+    "skipped": skipped,
+}))
+print("${ENVELOPE_JSON_END}")
+`.trim();
+}

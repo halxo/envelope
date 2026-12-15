@@ -77,6 +77,7 @@ async function cmdDaemon(): Promise<void> {
     runners,
   });
   runners.attachToolExecutor(mcpServer);
+  bridge.attachMcpServer(mcpServer);
 
   const { host, port } = await bridge.start();
   process.stdout.write(
@@ -84,6 +85,7 @@ async function cmdDaemon(): Promise<void> {
       "",
       "Envelope Local Daemon is running!",
       `  • Studio Bridge HTTP : http://${host}:${port}`,
+      `  • ChatGPT / HTTP MCP : http://${host}:${port}/mcp`,
       `  • 3D Critique Viewer : http://${host}:${port}/ui`,
       `  • Runner Profile     : ${config.runner.activeProfile}`,
       `  • Prompt Refiner     : ${config.gemini.promptRefinerModel}`,
@@ -157,6 +159,9 @@ async function cmdMcp(): Promise<void> {
     runners,
   });
   runners.attachToolExecutor(mcpServer);
+  if (studioDispatcher instanceof StudioBridgeServer) {
+    studioDispatcher.attachMcpServer(mcpServer);
+  }
   mcpServer.startStdio();
 }
 
@@ -213,6 +218,7 @@ async function cmdStatus(): Promise<void> {
     daemon: {
       running: daemonUp,
       url: `http://${config.bridge.host}:${config.bridge.port}`,
+      mcpHttpEndpoint: `http://${config.bridge.host}:${config.bridge.port}/mcp`,
       webViewer: `http://${config.bridge.host}:${config.bridge.port}/ui`,
     },
     blenderMcp: {

@@ -155,7 +155,7 @@ const PREVIEW_HTML = `<!doctype html>
       </div>
       <div class="field">
         <label>Gemini 3D Visual Critic Model</label>
-        <input id="cfgCriticModel" type="text" placeholder="gemini-2.5-flash" />
+        <input id="cfgCriticModel" type="text" placeholder="gemini-3.5-flash-lite" />
       </div>
       <div class="field">
         <label id="lblOpenCloudKey">Roblox Open Cloud API Key</label>
@@ -179,7 +179,12 @@ const PREVIEW_HTML = `<!doctype html>
         <label id="lblAnthropicKey">Anthropic API Key (optional, for anthropic-api runner)</label>
         <input id="cfgAnthropicKey" type="password" placeholder="Paste sk-ant-... (leave blank to keep saved)" />
       </div>
+      <div class="field">
+        <label id="lblMcpToken">MCP HTTP Bearer Token (optional, for ChatGPT / tunnel)</label>
+        <input id="cfgMcpToken" type="password" placeholder="Secret token for /mcp (blank = localhost no-auth)" />
+      </div>
     </div>
+    <div id="mcpEndpointHint" class="muted" style="margin-top:8px;">ChatGPT / Codex Streamable HTTP MCP: <code>http://127.0.0.1:44812/mcp</code></div>
     <div class="row-actions">
       <button onclick="saveSettings()">Save Settings</button>
       <button onclick="testGemini()" style="background:var(--panel2);border:1px solid var(--border);">Test Gemini Key &amp; Model</button>
@@ -198,25 +203,40 @@ const PREVIEW_HTML = `<!doctype html>
   </section>
   <section class="card">
     <h2>
-      <span>Local .glb Staging &amp; 1-Click Studio Auto-Swapper <span id="stagingMeta" class="muted"></span></span>
-      <span style="display:flex;gap:8px;align-items:center;">
+      <span>Local .glb Staging, Auto-Swapper &amp; Live Studio QA <span id="stagingMeta" class="muted"></span></span>
+      <span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
         <button onclick="copyStagingPath()" style="background:var(--panel2);border:1px solid var(--border);">Copy Staging Folder</button>
         <button onclick="runAutoSwap()" style="background:var(--ok);color:#06210f;">⇄ Auto-Swap Imported Meshes</button>
+        <button onclick="runMapAudit()" style="background:var(--panel2);border:1px solid var(--accent);color:#c7d2fe;">🗺 Audit Map</button>
+        <button onclick="runIntegrityCheck()" style="background:var(--accent);color:white;">✓ Verify Game Integrity</button>
       </span>
     </h2>
-    <div id="swapMsg" class="muted" style="margin-bottom:8px;">Import staged <code>.glb</code> files via Roblox Studio's <strong>Import 3D</strong> button, then click Auto-Swap (or turn on Auto-Watch in Studio) to snap every model onto its exact anchor &amp; rig.</div>
+    <div id="swapMsg" class="muted" style="margin-bottom:8px;">Import staged <code>.glb</code> files via Roblox Studio's <strong>Import 3D</strong> button, then click Auto-Swap (1 imported .glb swaps all instanced/scattered copies!). Run <strong>Verify Game Integrity</strong> to compile every Luau script and audit the whole map.</div>
+    <div id="qaReportRoot" style="margin-bottom:10px;"></div>
     <div id="stagingRoot"><span class="muted">No staged .glb files yet.</span></div>
   </section>
   <section class="card">
     <h2>
-      <span>Game Director — 6-Phase Build Pipeline <span id="directorMeta" class="muted"></span></span>
+      <span>Game Director — Playable-First Multi-Zone Pipeline <span id="directorMeta" class="muted"></span></span>
       <span style="display:flex;gap:8px;align-items:center;">
-        <button onclick="queueNextPhase()">▶ Queue Next Phase</button>
+        <button onclick="queueNextPhase()">▶ Queue Next Phase / Batch</button>
         <button onclick="clearDirector()" style="background:var(--panel2);border:1px solid var(--border);color:var(--muted);">Clear Plan</button>
       </span>
     </h2>
     <div id="directorMsg" class="muted" style="margin-bottom:8px;"></div>
-    <div id="directorRoot"><span class="muted">No active multi-phase game plan yet. Accept a refined prompt in Studio to start a 6-phase build automatically.</span></div>
+    <div id="directorRoot"><span class="muted">No active multi-phase game plan yet. Accept a refined prompt in Studio to start a playable-first build automatically.</span></div>
+  </section>
+  <section class="card">
+    <h2>
+      <span>Parallel Headless Blender Workers <span id="parallelMeta" class="muted"></span></span>
+    </h2>
+    <div id="parallelRoot"><span class="muted">No headless parallel Blender worker jobs yet. Use <code>blender_parallel_build_and_critique</code> / <code>blender_parallel_refine_and_critique</code> to model hero batches concurrently.</span></div>
+  </section>
+  <section class="card">
+    <h2>
+      <span>Reusable Local 3D Asset Library <span id="libraryMeta" class="muted"></span></span>
+    </h2>
+    <div id="libraryRoot" class="grid-angles"><span class="muted">Approved (&gt;=80/100) exported models automatically archive here for instant reuse across rooms &amp; games.</span></div>
   </section>
   <section class="card">
     <h2>
@@ -278,6 +298,43 @@ async function runAutoSwap() {
     (pendingNames ? ' Still awaiting Import 3D: ' + pendingNames : ' Zero placeholders remaining.');
 }
 
+async function runMapAudit() {
+  const qa = document.getElementById('qaReportRoot');
+  qa.innerHTML = '<span class="muted">Running live Studio raycast Map Audit...</span>';
+  const res = await fetch('/api/studio/audit-map', { method: 'POST' });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    qa.innerHTML = '<span class="badge critical">Audit Error</span> ' + (data.error || 'Studio plugin not connected');
+    return;
+  }
+  const a = data.result || {};
+  qa.innerHTML = '<div class="card" style="background:var(--panel2);padding:12px;">' +
+    '<strong>Map Audit (' + (a.worldName || 'Workspace') + ')</strong> · Real Meshes: ' + (a.realMeshCount || 0) +
+    ' · Pending Placeholders: ' + (a.placeholderCount || 0) +
+    ' · Spawn Ground: <span class="badge ' + (a.spawnGroundOk ? 'approved' : 'critical') + '">' + (a.spawnGroundOk ? 'OK' : 'MISSING') + '</span>' +
+    ' · Floating: ' + (a.floatingCount || 0) + ' · Over Void: ' + (a.noFloorCount || 0) +
+    ' · Sparse Zones: ' + ((a.sparseZones || []).length) + '</div>';
+}
+
+async function runIntegrityCheck() {
+  const qa = document.getElementById('qaReportRoot');
+  qa.innerHTML = '<span class="muted">Compiling all Luau scripts &amp; verifying cross-script references in Studio...</span>';
+  const res = await fetch('/api/studio/verify-integrity', { method: 'POST' });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    qa.innerHTML = '<span class="badge critical">Verify Error</span> ' + (data.error || 'Studio plugin not connected');
+    return;
+  }
+  const r = data.result || {};
+  const badgeCls = r.verdict === 'ship_ready' ? 'approved' : (r.errorCount > 0 ? 'critical' : 'needs_revision');
+  const errItems = (r.errors || []).map(e => '<li><span class="badge critical">' + e.code + '</span> <strong>' + e.target + '</strong>: ' + e.message + '</li>').join('');
+  const warnItems = (r.warnings || []).slice(0, 8).map(w => '<li><span class="badge major">' + w.code + '</span> <strong>' + w.target + '</strong>: ' + w.message + '</li>').join('');
+  qa.innerHTML = '<div class="card" style="background:var(--panel2);padding:12px;">' +
+    '<div><strong>Ship-Readiness Score: ' + (r.shipReadinessScore ?? 0) + '/100</strong> · <span class="badge ' + badgeCls + '">' + (r.verdict || 'checked') + '</span> · Scripts Compiled: ' + (r.compiledOk || 0) + '/' + (r.scriptsChecked || 0) + ' · Remotes: ' + (r.remoteCount || 0) + ' · UIs: ' + (r.screenGuiCount || 0) + '</div>' +
+    (errItems || warnItems ? '<ul class="weak-list">' + errItems + warnItems + '</ul>' : '<div class="muted" style="margin-top:6px;">Zero compile errors, zero missing references, and clean map grounding!</div>') +
+    '</div>';
+}
+
 async function queueNextPhase() {
   const msg = document.getElementById('directorMsg');
   msg.textContent = 'Queueing compact continuation brief for the active phase...';
@@ -321,7 +378,7 @@ async function loadSettings() {
     document.getElementById('lblGeminiKey').textContent =
       'Gemini Free API Key ' + (cfg.gemini.hasApiKey ? '[Configured]' : '[Not Set]');
     document.getElementById('cfgRefinerModel').value = cfg.gemini.promptRefinerModel || 'gemini-3.5-flash-lite';
-    document.getElementById('cfgCriticModel').value = cfg.gemini.visualCriticModel || 'gemini-2.5-flash';
+    document.getElementById('cfgCriticModel').value = cfg.gemini.visualCriticModel || 'gemini-3.5-flash-lite';
   }
   if (cfg.roblox) {
     document.getElementById('lblOpenCloudKey').textContent =
@@ -331,6 +388,13 @@ async function loadSettings() {
   }
   if (cfg.blender) {
     document.getElementById('cfgBlenderPort').value = cfg.blender.port || 9876;
+  }
+  if (cfg.bridge) {
+    document.getElementById('lblMcpToken').textContent =
+      'MCP HTTP Bearer Token ' + (cfg.bridge.hasMcpAuthToken ? '[Configured]' : '[Open Localhost]');
+    const endpoint = 'http://' + (cfg.bridge.host || '127.0.0.1') + ':' + (cfg.bridge.port || 44812) + '/mcp';
+    document.getElementById('mcpEndpointHint').innerHTML =
+      'ChatGPT / Codex Streamable HTTP MCP: <code>' + endpoint + '</code> · For ChatGPT Web, tunnel with <code>cloudflared tunnel --url http://127.0.0.1:' + (cfg.bridge.port || 44812) + '</code> and connect <code>https://&lt;tunnel&gt;/mcp</code>';
   }
   settingsLoaded = true;
 }
@@ -358,6 +422,8 @@ async function saveSettings() {
   if (ocKey) patch.roblox.openCloudApiKey = ocKey;
   const aKey = document.getElementById('cfgAnthropicKey').value.trim();
   if (aKey) patch.runner.anthropicApiKey = aKey;
+  const mcpTok = document.getElementById('cfgMcpToken').value.trim();
+  if (mcpTok) patch.bridge = { mcpAuthToken: mcpTok };
 
   const res = await fetch('/api/config', {
     method: 'PATCH',
@@ -368,6 +434,7 @@ async function saveSettings() {
     document.getElementById('cfgGeminiKey').value = '';
     document.getElementById('cfgOpenCloudKey').value = '';
     document.getElementById('cfgAnthropicKey').value = '';
+    document.getElementById('cfgMcpToken').value = '';
     msg.textContent = 'Saved to envelope.config.json!';
     await loadSettings();
   } else {
@@ -427,13 +494,15 @@ async function addOnlineRef() {
 }
 
 async function refreshAll() {
-  const [healthRes, stylesRes, assetsRes, worldRes, directorRes, stagingRes] = await Promise.all([
+  const [healthRes, stylesRes, assetsRes, worldRes, directorRes, stagingRes, libraryRes, parallelRes] = await Promise.all([
     fetch('/api/health').then(r => r.json()),
     fetch('/api/vault/styles').then(r => r.json()),
     fetch('/api/assets').then(r => r.json()),
     fetch('/api/world/layout').then(r => r.json()),
     fetch('/api/director/plan').then(r => r.json()),
-    fetch('/api/studio/staging').then(r => r.json())
+    fetch('/api/studio/staging').then(r => r.json()),
+    fetch('/api/library').then(r => r.json()).catch(() => ({ entries: [] })),
+    fetch('/api/parallel/jobs').then(r => r.json()).catch(() => ({ jobs: [] }))
   ]);
   const st = document.getElementById('studioStatus');
   st.textContent = healthRes.studioConnected ? 'Studio: Connected' : 'Studio: Waiting for Plugin';
@@ -488,14 +557,54 @@ async function refreshAll() {
       return '<span class="' + cls + '">' + icon + ' ' + ph.title + '</span>';
     }).join(' ');
     const b = pr.assetsByRole;
-    const stats = '<div class="muted" style="margin-top:8px;">Environment: ' + b.environment.exported + '/' + b.environment.total +
-      ' exported · Hero: ' + b.hero.exported + '/' + b.hero.total +
-      ' exported · Dressing: ' + b.dressing.exported + '/' + b.dressing.total +
-      ' exported · Scene Passes: ' + pr.sceneCritiqueCount + '</div>';
-    directorRoot.innerHTML = '<div style="display:flex;gap:8px;flex-wrap:wrap;">' + pills + '</div>' + stats;
+    const hb = pr.heroBatching || { total: b.hero.total, completed: b.hero.exported, batchSize: 3, currentBatch: 1, totalBatches: 1 };
+    const zoneChips = (pr.zones && pr.zones.length > 0)
+      ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">' +
+        pr.zones.map(z => '<span class="pill">🗺 ' + z.name + ' (' + z.exportedAssets + '/' + z.totalAssets + ')</span>').join('') +
+        '</div>'
+      : '';
+    const stats = '<div class="muted" style="margin-top:8px;">Build: <strong>' + (pr.buildOrder || 'playable-first') +
+      '</strong> · Map: ' + (pr.mapScale || 'single_room') + ' (' + (pr.zoneCount || 0) + ' zone(s)) · Hero Batch <strong>' + hb.currentBatch + '/' + hb.totalBatches +
+      '</strong> (' + b.hero.exported + '/' + b.hero.total + ' exported, unlimited cap) · Env: ' + b.environment.exported + '/' + b.environment.total +
+      ' · Dressing: ' + b.dressing.exported + '/' + b.dressing.total +
+      ' · Scene Passes: ' + pr.sceneCritiqueCount + '</div>';
+    directorRoot.innerHTML = '<div style="display:flex;gap:8px;flex-wrap:wrap;">' + pills + '</div>' + stats + zoneChips;
   } else {
     directorMeta.textContent = '';
-    directorRoot.innerHTML = '<span class="muted">No active multi-phase game plan yet. Accept a refined prompt in Studio to start a 6-phase build automatically.</span>';
+    directorRoot.innerHTML = '<span class="muted">No active multi-phase game plan yet. Accept a refined prompt in Studio to start a playable-first build automatically.</span>';
+  }
+
+  const parallelRoot = document.getElementById('parallelRoot');
+  const parallelMeta = document.getElementById('parallelMeta');
+  const pJobs = (parallelRes && parallelRes.jobs) ? parallelRes.jobs : [];
+  parallelMeta.textContent = pJobs.length > 0 ? pJobs.length + ' recent headless job(s) · ' + (parallelRes.blenderBin || 'blender') : (parallelRes.blenderBin || 'blender');
+  if (pJobs.length === 0) {
+    parallelRoot.innerHTML = '<span class="muted">No headless parallel Blender worker jobs yet.</span>';
+  } else {
+    parallelRoot.innerHTML = '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+      pJobs.slice(0, 12).map(j => {
+        const cls = j.status === 'completed' ? 'badge approved' : j.status === 'failed' ? 'badge critical' : 'badge minor';
+        const sec = j.durationMs ? ' (' + (j.durationMs / 1000).toFixed(1) + 's)' : '';
+        const sc = j.score !== undefined ? ' · ' + j.score + '/100' : '';
+        return '<span class="' + cls + '">' + j.assetName + ' [' + j.kind.replace(/_/g, ' ') + ']' + sc + sec + '</span>';
+      }).join('') + '</div>';
+  }
+
+  const libraryRoot = document.getElementById('libraryRoot');
+  const libraryMeta = document.getElementById('libraryMeta');
+  const libEntries = (libraryRes && libraryRes.entries) ? libraryRes.entries : [];
+  libraryMeta.textContent = libEntries.length + ' reusable model(s) archived';
+  if (libEntries.length === 0) {
+    libraryRoot.innerHTML = '<span class="muted">No reusable library models archived yet. Exported models scoring &gt;=80/100 save here automatically.</span>';
+  } else {
+    libraryRoot.innerHTML = libEntries.slice(0, 24).map(e => {
+      const img = e.previewImagePath
+        ? '<img src="/api/library/' + encodeURIComponent(e.id) + '/preview" alt="' + e.name + '" />'
+        : '<div style="height:175px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px;">No Preview</div>';
+      return '<div class="angle-tile">' + img +
+        '<div class="label"><strong>' + e.name + '</strong> · ' + e.score + '/100<br/>' +
+        e.styleId + ' · ' + e.role + ' · ' + (e.dimensionsStuds || []).join('×') + ' studs</div></div>';
+    }).join('');
   }
 
   const worldRoot = document.getElementById('worldRoot');

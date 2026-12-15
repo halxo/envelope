@@ -104,6 +104,34 @@ function mergeMcpJsonFile(
   return true;
 }
 
+function mergeCodexTomlFile(
+  filePath: string,
+  nodePath: string,
+  cliPath: string,
+  dryRun: boolean,
+): boolean {
+  let content = fs.existsSync(filePath) ? fs.readFileSync(filePath, "utf8") : "";
+  const sectionHeader = "[mcp_servers.envelope]";
+  const block = [
+    sectionHeader,
+    `command = ${JSON.stringify(nodePath)}`,
+    `args = [${JSON.stringify(cliPath)}, "mcp"]`,
+    "",
+  ].join("\n");
+
+  if (content.includes(sectionHeader)) {
+    content = content.replace(/\[mcp_servers\.envelope\][\s\S]*?(?=\n\[|$)/, block.trimEnd());
+  } else {
+    content = `${content.trimEnd()}${content.trim() ? "\n\n" : ""}${block}`;
+  }
+
+  if (!dryRun) {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, `${content.trimEnd()}\n`, "utf8");
+  }
+  return true;
+}
+
 export async function runSetupWizard(options: SetupOptions = {}): Promise<SetupReport> {
   const dryRun = Boolean(options.dryRun);
   const skipRefs = Boolean(options.skipRefs);
@@ -173,6 +201,21 @@ export async function runSetupWizard(options: SetupOptions = {}): Promise<SetupR
         if (mergeMcpJsonFile(cfgPath, mcpServerEntry, dryRun)) {
           mcpConfigsUpdated.push(cfgPath);
         }
+      }
+    }
+
+    // OpenAI Codex CLI (`~/.codex/config.toml`) if Codex is installed on this machine
+    const codexConfig = path.join(home, ".codex", "config.toml");
+    if (fs.existsSync(path.dirname(codexConfig))) {
+      if (
+        mergeCodexTomlFile(
+          codexConfig,
+          process.execPath,
+          path.join(PROJECT_ROOT, "src", "cli.ts"),
+          dryRun,
+        )
+      ) {
+        mcpConfigsUpdated.push(codexConfig);
       }
     }
   }

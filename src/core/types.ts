@@ -21,6 +21,7 @@ export interface EnvelopeConfig {
   bridge: {
     host: string;
     port: number;
+    mcpAuthToken?: string;
   };
   gemini: {
     apiKeyEnv: string;
@@ -267,6 +268,10 @@ export interface CritiquePassRecord {
   meshDiagnostics: BlenderMeshDiagnostics;
   renders: RenderAngleArtifact[];
   styleReferenceIdsUsed: string[];
+  blendSnapshotPath?: string;
+  regressedFromPass?: number;
+  regressionReason?: string;
+  autoRolledBackToPass?: number;
 }
 
 export interface TrackedAsset {
@@ -276,6 +281,8 @@ export interface TrackedAsset {
   tier: AssetTier;
   role: AssetRole;
   anchorId?: string;
+  zoneId?: string;
+  isModularKit?: boolean;
   styleId: string;
   blenderObjects: string[];
   articulatedSubParts?: ArticulatedSubPartSpec[];
@@ -285,8 +292,31 @@ export interface TrackedAsset {
   minPassesRequired: number;
   maxPassesAllowed: number;
   passes: CritiquePassRecord[];
+  bestPassNumber?: number;
+  bestBlendPath?: string;
+  librarySourceId?: string;
   exportedFilePath?: string;
   robloxAssetId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LibraryAssetEntry {
+  id: string;
+  name: string;
+  styleId: string;
+  role: AssetRole;
+  tier: AssetTier;
+  description: string;
+  tags: string[];
+  score: number;
+  triangleCount: number;
+  materialCount: number;
+  dimensionsStuds: [number, number, number];
+  articulatedSubParts?: ArticulatedSubPartSpec[];
+  modelFilePath: string;
+  blendFilePath?: string;
+  previewImagePath?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -311,14 +341,73 @@ export interface RoomOpeningSpec {
   kind: "doorway" | "window";
 }
 
+export type ZoneType =
+  | "indoor_room"
+  | "building"
+  | "corridor"
+  | "courtyard"
+  | "outdoor_zone"
+  | "street"
+  | "plaza"
+  | "rooftop"
+  | "tunnel";
+
+export type ZoneConnectionKind =
+  | "doorway"
+  | "corridor"
+  | "road"
+  | "path"
+  | "bridge"
+  | "stairs"
+  | "ramp"
+  | "portal";
+
+export type TerrainBiomePreset =
+  | "flat_grounds"
+  | "rolling_hills"
+  | "coastal_island"
+  | "industrial_valley"
+  | "canyon_basin"
+  | "snowy_highlands";
+
 export interface RoomSpec {
   id: string;
   name: string;
+  zoneType?: ZoneType;
   centerStuds: [number, number, number];
   sizeStuds: [number, number, number];
   wallThicknessStuds?: number;
+  carveTerrainPad?: boolean;
+  padMaterial?: string;
   openings?: RoomOpeningSpec[];
   environmentAssets?: string[];
+}
+
+export interface ZoneConnectionSpec {
+  id: string;
+  fromRoomId: string;
+  toRoomId: string;
+  kind: ZoneConnectionKind;
+  widthStuds?: number;
+  waypointsStuds?: [number, number, number][];
+  surfaceMaterial?: string;
+  notes?: string;
+}
+
+export interface TerrainSpec {
+  biome: TerrainBiomePreset;
+  sizeStuds: [number, number];
+  baseElevationStuds?: number;
+  maxReliefStuds?: number;
+  waterLevelStuds?: number;
+  seed?: number;
+  perimeterWallHeightStuds?: number;
+}
+
+export interface PerimeterSpec {
+  kind: "natural_cliffs" | "fence_line" | "water_coastline" | "city_skyline" | "interior_walls";
+  boundsStuds: [number, number];
+  notes?: string;
 }
 
 export interface SpawnPointSpec {
@@ -349,8 +438,12 @@ export interface SpatialLayoutGraph {
   id: string;
   worldName: string;
   settingType: "indoor" | "outdoor" | "hybrid";
+  mapScale?: "single_room" | "multi_room" | "full_map";
   styleId: string;
   rooms: RoomSpec[];
+  connections?: ZoneConnectionSpec[];
+  terrain?: TerrainSpec;
+  perimeter?: PerimeterSpec;
   spawnPoint: SpawnPointSpec;
   anchors: WorldAnchorSpec[];
   validationIssues: LayoutValidationIssue[];
@@ -407,11 +500,14 @@ export interface SceneCritiquePassRecord {
 
 export type GamePhaseId =
   | "layout"
+  | "playable_slice"
   | "environment"
   | "hero_assets"
   | "dressing"
   | "scene_review"
   | "gameplay_and_qa";
+
+export type GameBuildOrder = "playable-first" | "art-first";
 
 export type GamePhaseStatus = "pending" | "in_progress" | "completed" | "skipped";
 
@@ -433,6 +529,8 @@ export interface GamePlan {
   refinedBlueprint: string;
   styleId: string;
   placeId: string;
+  buildOrder?: GameBuildOrder;
+  heroBatchSize?: number;
   currentPhaseId: GamePhaseId | "done";
   phases: GamePhaseSpec[];
   createdAt: string;
